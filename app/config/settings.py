@@ -73,6 +73,21 @@ class WorkspaceConfig(BaseModel):
     fetch_depth: int = 50
 
 
+class KBConfig(BaseModel):
+    """Per-repo knowledge-base configuration.
+
+    `embedding_model` is a LiteLLM string (e.g.
+    "openai/text-embedding-3-small"); when None, search runs FTS-only.
+    """
+
+    enabled: bool = True
+    embedding_model: Optional[str] = None
+    embedding_dim: int = 1536
+    max_file_kb: int = 256
+    search_top_k: int = 8
+    profile_sample_files: int = 15
+
+
 class LLMConfig(BaseModel):
     """LLM configuration.
 
@@ -143,6 +158,7 @@ class Settings(BaseModel):
     celery: CeleryConfig
     github: GitHubConfig
     workspace: WorkspaceConfig
+    kb: KBConfig
     llm: LLMConfig
     agent: AgentConfig
     cache: CacheConfig
@@ -182,6 +198,7 @@ def load_config() -> Settings:
         celery=CeleryConfig(**config_data.get("celery", {})),
         github=GitHubConfig(**config_data.get("github", {})),
         workspace=WorkspaceConfig(**config_data.get("workspace", {})),
+        kb=KBConfig(**config_data.get("kb", {})),
         llm=LLMConfig(**config_data.get("llm", {})),
         agent=AgentConfig(**config_data.get("agent", {})),
         cache=CacheConfig(**config_data.get("cache", {})),
