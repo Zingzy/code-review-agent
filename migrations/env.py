@@ -7,6 +7,7 @@ from sqlmodel import SQLModel
 from alembic import context
 
 from app.models import AnalysisTask, AnalysisResult, AnalysisSummary  # noqa: F401
+from app.models import KBRepo, CodeSymbol, CodeEdge, CodeChunk, KnowledgeNote  # noqa: F401
 from app.config.settings import Settings, get_settings
 
 # this is the Alembic Config object, which provides

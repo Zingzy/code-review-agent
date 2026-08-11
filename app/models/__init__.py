@@ -10,6 +10,15 @@ from .database import (
     TaskStatus,
 )
 
+# Knowledge base models
+from .kb import (
+    CodeChunk,
+    CodeEdge,
+    CodeSymbol,
+    KBRepo,
+    KnowledgeNote,
+)
+
 # API schemas
 from .schemas import (
     AnalysisRequest,
@@ -31,6 +40,12 @@ __all__ = [
     "IssueType",
     "IssueSeverity",
     "TaskStatus",
+    # Knowledge base models
+    "CodeChunk",
+    "CodeEdge",
+    "CodeSymbol",
+    "KBRepo",
+    "KnowledgeNote",
     # API schemas
     "AnalysisRequest",
     "AnalysisResponse",
