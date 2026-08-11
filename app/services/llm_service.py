@@ -5,7 +5,7 @@ Handles all interactions with the Large Language Model (LLM) provider,
 including prompt formatting, API calls, and response parsing/validation.
 """
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import instructor
 import litellm
@@ -72,6 +72,8 @@ class LLMService:
         file_path: str,
         code_content: str,
         analysis_type: str,
+        patch: Optional[str] = None,
+        pr_context: Optional[Dict[str, str]] = None,
         tier: str = "review",
     ) -> List[Dict[str, Any]]:
         """
@@ -81,6 +83,10 @@ class LLMService:
             file_path: The path of the file being analyzed.
             code_content: The content of the code to analyze.
             analysis_type: The type of analysis to perform (e.g., 'bug', 'performance').
+            patch: Unified diff for this file in the PR; when present the
+                review is diff-first (the change is the subject, the file is
+                context).
+            pr_context: PR intent — {"title": ..., "body": ...}.
             tier: Pipeline tier used to pick the model (see LLMConfig.tiers).
 
         Returns:
@@ -91,7 +97,9 @@ class LLMService:
                 empty list to mask a failure.
         """
         model = self.config.model_for(tier)
-        prompt = self._create_prompt(file_path, code_content, analysis_type)
+        prompt = self._create_prompt(
+            file_path, code_content, analysis_type, patch, pr_context
+        )
 
         try:
             logger.debug(f"LLM {analysis_type} analysis of {file_path} via {model}")
@@ -124,25 +132,57 @@ class LLMService:
         return validated_issues
 
     def _create_prompt(
-        self, file_path: str, code_content: str, analysis_type: str
+        self,
+        file_path: str,
+        code_content: str,
+        analysis_type: str,
+        patch: Optional[str] = None,
+        pr_context: Optional[Dict[str, str]] = None,
     ) -> str:
+        """Build a diff-first review prompt.
+
+        The diff is the review subject; the full file is context. Without a
+        patch (new files, truncated diffs) we fall back to whole-file review.
         """
-        Create a detailed prompt for the LLM.
-        """
+        intent = ""
+        if pr_context and (pr_context.get("title") or pr_context.get("body")):
+            body = (pr_context.get("body") or "").strip()[:2000]
+            intent = (
+                "**Pull request intent (review the change against this):**\n"
+                f"Title: {pr_context.get('title', '')}\n"
+                f"Description: {body or '(no description)'}\n\n"
+            )
+
+        if patch:
+            subject = (
+                f"**The change to review (unified diff for `{file_path}`):**\n"
+                f"```diff\n{patch}\n```\n\n"
+                "**Full file after the change (context only — do not review "
+                f"unchanged code):**\n```python\n{code_content}\n```\n"
+            )
+            focus = (
+                "1.  Review the change, not the file: only flag issues that the "
+                "diff introduces or directly worsens. Line numbers MUST refer "
+                "to the file version shown above (the new version).\n"
+            )
+        else:
+            subject = f"**Code:**\n```python\n{code_content}\n```\n"
+            focus = (
+                "1.  Review this file for issues introduced by it being new or "
+                "rewritten in this pull request.\n"
+            )
+
         return f"""
-        Analyze the following Python code from the file `{file_path}` for **{analysis_type.upper()}** issues.
+        Analyze the following change from the file `{file_path}` for **{analysis_type.upper()}** issues.
 
-        **Code:**
-        ```python
-        {code_content}
-        ```
-
+        {intent}{subject}
         **Instructions:**
-        1.  Focus exclusively on identifying issues related to **{analysis_type}**.
-        2.  For each issue found, provide the line number, a clear description, a suggested fix, and a severity level.
+        {focus}2.  For each issue found, provide the line number, a clear description, a suggested fix, and a severity level.
         3.  The `type` must be one of: {", ".join([e.value for e in IssueType])}.
         4.  The `severity` must be one of: {", ".join([e.value for e in IssueSeverity])}.
-        5.  If no issues are found, return an empty list of issues.
+        5.  Then question the change itself: what is the simplest version of this change that would work, and does the actual code do more than that (extra abstraction, indirection, configuration, or cleverness)? Complexity must be earned by the code, not excused by the reviewer. If the extra is not clearly justified, report it as a `maintainability` issue phrased as a question to the author (e.g. "Could this be a plain function — what does the class add?"). Conclude the change is fine only after genuinely arguing why it might not be.
+        6.  Do not report style nitpicks a linter would catch, and do not report issues in unchanged code.
+        7.  If no issues are found, return an empty list of issues.
         """
 
 
