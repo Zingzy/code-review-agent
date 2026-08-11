@@ -35,7 +35,7 @@ max_file_size_kb = 1024  # 1MB
 
 [llm]
 # LiteLLM model strings: "<provider>/<model>". Keys come from .env only.
-model = "openai/gpt-4o"
+model = "anthropic/claude-sonnet-5"
 fallback_models = []
 request_timeout = 120
 max_retries = 2
