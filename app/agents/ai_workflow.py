@@ -5,11 +5,13 @@ This module defines a sophisticated LangGraph workflow where an AI agent
 makes  decisions about how to analyze a pull request.
 """
 
+import asyncio
 from typing import Any, Dict, List, Optional, TypedDict
 
 from langgraph.graph import END, StateGraph
 
 from app.agents.tools.ai_tools import analyze_code_with_ai
+from app.config.settings import get_settings
 from app.services.llm_service import LLMService
 from app.utils.logger import logger
 
@@ -29,7 +31,6 @@ class AIAnalysisState(TypedDict):
     pr_data: Dict[str, Any]
     files_data: List[Dict[str, Any]]
     critical_files: List[str]
-    current_file_path: Optional[str]
     analysis_results: List[FileAnalysis]
     final_summary: Dict[str, Any]
     llm_service: LLMService
@@ -64,20 +65,13 @@ class AIWorkflow:
 
         # Add nodes
         workflow.add_node("triage_pr", self.triage_pr_node)
-        workflow.add_node("file_analysis_loop", self.file_analysis_loop_node)
+        workflow.add_node("analyze_files", self.analyze_files_node)
         workflow.add_node("synthesize_report", self.synthesize_report_node)
 
         # Define the flow
         workflow.set_entry_point("triage_pr")
-        workflow.add_edge("triage_pr", "file_analysis_loop")
-        workflow.add_conditional_edges(
-            "file_analysis_loop",
-            self.should_continue_analysis,
-            {
-                "continue": "file_analysis_loop",
-                "end": "synthesize_report",
-            },
-        )
+        workflow.add_edge("triage_pr", "analyze_files")
+        workflow.add_edge("analyze_files", "synthesize_report")
         workflow.add_edge("synthesize_report", END)
 
         return workflow.compile()
@@ -94,7 +88,6 @@ class AIWorkflow:
             "pr_data": pr_data,
             "files_data": files_data,
             "critical_files": [],
-            "current_file_path": None,
             "analysis_results": [],
             "final_summary": {},
             "llm_service": llm_service,
@@ -118,40 +111,46 @@ class AIWorkflow:
         )
         return state
 
-    async def file_analysis_loop_node(self, state: AIAnalysisState) -> AIAnalysisState:
+    async def analyze_files_node(
+        self, state: AIAnalysisState, max_concurrency: Optional[int] = None
+    ) -> AIAnalysisState:
+        """Analyze all triaged files concurrently, bounded by a semaphore.
+
+        One file's LLMAnalysisError fails the whole run (asyncio.gather
+        propagates the first exception) — loud beats a silently partial
+        review.
         """
-        Analyzes one file at a time, decided by the agent's strategy.
-        """
-        if not state["critical_files"]:
-            return state
-
-        file_path = state["critical_files"].pop(0)
-        state["current_file_path"] = file_path
-
-        file_data = next(
-            (f for f in state["files_data"] if f.get("filename") == file_path), None
-        )
-        if not file_data or not file_data.get("content"):
-            logger.warning(f"No content found for file {file_path}, skipping analysis.")
-            return state
-
-        logger.info(f"AI is analyzing file: {file_path}")
-        # AI performs a deep analysis using the AI tool
+        if max_concurrency is None:
+            max_concurrency = get_settings().agent.max_concurrent_analyses
+        semaphore = asyncio.Semaphore(max_concurrency)
+        files_by_path = {f.get("filename"): f for f in state["files_data"]}
         llm_service = state["llm_service"]
-        issues = await analyze_code_with_ai(
-            llm_service, file_path, file_data["content"]
+        pr_context = {
+            "title": state["pr_data"].get("title", ""),
+            "body": state["pr_data"].get("body", ""),
+        }
+
+        async def analyze_one(file_path: str) -> Optional[FileAnalysis]:
+            file_data = files_by_path.get(file_path)
+            if not file_data or not file_data.get("content"):
+                logger.warning(f"No content for {file_path}, skipping analysis.")
+                return None
+            async with semaphore:
+                logger.info(f"AI is analyzing file: {file_path}")
+                issues = await analyze_code_with_ai(
+                    llm_service,
+                    file_path,
+                    file_data["content"],
+                    patch=file_data.get("patch"),
+                    pr_context=pr_context,
+                )
+            return {"file_path": file_path, "issues": issues}
+
+        results = await asyncio.gather(
+            *(analyze_one(path) for path in state["critical_files"])
         )
-
-        state["analysis_results"].append({"file_path": file_path, "issues": issues})
+        state["analysis_results"] = [r for r in results if r is not None]
         return state
-
-    def should_continue_analysis(self, state: AIAnalysisState) -> str:
-        """
-        Determines if there are more files to analyze.
-        """
-        if state["critical_files"]:
-            return "continue"
-        return "end"
 
     async def synthesize_report_node(self, state: AIAnalysisState) -> AIAnalysisState:
         """
