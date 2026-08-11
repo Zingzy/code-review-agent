@@ -112,6 +112,22 @@ class RateLimitExceededException(CodeReviewerException):
         self.retry_after = retry_after
 
 
+class LLMAnalysisError(CodeReviewerException):
+    """Raised when an LLM provider call fails.
+
+    Distinct from a successful review that found zero issues — this must
+    never be silently converted into an empty result.
+    """
+
+    def __init__(self, message: str, details: dict = None):
+        super().__init__(
+            message=message,
+            error_code="LLM_ANALYSIS_ERROR",
+            details=details,
+            status_code=502,
+        )
+
+
 # Exception Handlers
 
 
