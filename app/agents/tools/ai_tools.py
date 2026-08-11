@@ -30,14 +30,8 @@ async def analyze_code_with_ai(
     """
     analysis_type = "comprehensive"  # Defaulting to comprehensive for now
     logger.info(f"Executing AI-powered analysis for {file_path}")
-    try:
-        issues = await llm_service.analyze_code(file_path, code_content, analysis_type)
-        logger.info(
-            f"AI analysis for {file_path} completed, found {len(issues)} issues."
-        )
-        return issues
-    except Exception as e:
-        logger.error(
-            f"An error occurred in the AI code analyzer tool for {file_path}: {e}"
-        )
-        return []
+    issues = await llm_service.analyze_code(file_path, code_content, analysis_type)
+    logger.info(
+        f"AI analysis for {file_path} completed, found {len(issues)} issues."
+    )
+    return issues
