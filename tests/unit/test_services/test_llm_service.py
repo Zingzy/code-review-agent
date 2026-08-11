@@ -1,0 +1,61 @@
+"""Tests for the LiteLLM-backed LLM service."""
+
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.config.settings import LLMConfig
+from app.models.database import IssueSeverity, IssueType
+from app.services.llm_service import AIAnalysisIssue, AIAnalysisResult, LLMService
+from app.utils.exceptions import LLMAnalysisError
+
+
+def make_service(mock_create, config=None) -> LLMService:
+    """Build an LLMService without touching global settings/config.toml."""
+    service = LLMService.__new__(LLMService)
+    service.config = config or LLMConfig(model="openai/test-model")
+    service.client = AsyncMock()
+    service.client.chat.completions.create = mock_create
+    return service
+
+
+def issue() -> AIAnalysisIssue:
+    return AIAnalysisIssue(
+        type=IssueType.BUG,
+        severity=IssueSeverity.HIGH,
+        line=3,
+        description="off-by-one",
+        suggestion="use range(n)",
+    )
+
+
+@pytest.mark.asyncio
+async def test_analyze_code_returns_issue_dicts():
+    mock_create = AsyncMock(return_value=AIAnalysisResult(issues=[issue()]))
+    service = make_service(mock_create)
+
+    result = await service.analyze_code("a.py", "print(1)", "comprehensive")
+
+    assert result == [issue().model_dump()]
+
+
+@pytest.mark.asyncio
+async def test_analyze_code_raises_llm_analysis_error_on_provider_failure():
+    mock_create = AsyncMock(side_effect=RuntimeError("rate limited"))
+    service = make_service(mock_create)
+
+    with pytest.raises(LLMAnalysisError):
+        await service.analyze_code("a.py", "print(1)", "comprehensive")
+
+
+@pytest.mark.asyncio
+async def test_analyze_code_uses_tier_model():
+    mock_create = AsyncMock(return_value=AIAnalysisResult(issues=[]))
+    config = LLMConfig(
+        model="openai/test-model", tiers={"review": "anthropic/tier-model"}
+    )
+    service = make_service(mock_create, config=config)
+
+    await service.analyze_code("a.py", "print(1)", "comprehensive", tier="review")
+
+    assert mock_create.call_args.kwargs["model"] == "anthropic/tier-model"
