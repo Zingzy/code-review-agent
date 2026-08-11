@@ -7,13 +7,13 @@ including prompt formatting, API calls, and response parsing/validation.
 
 from typing import Any, Dict, List
 
-
-from openai import AsyncOpenAI
 import instructor
+import litellm
 from pydantic import BaseModel, Field, field_validator
 
 from app.config.settings import get_settings
 from app.models.database import IssueType, IssueSeverity
+from app.utils.exceptions import LLMAnalysisError
 from app.utils.logger import logger
 
 
@@ -57,27 +57,22 @@ class LLMService:
     Service for interacting with an OpenAI-compatible LLM.
     """
 
-    def __init__(self):
-        """Initialize the LLM service."""
-        self.settings = get_settings()
-        if not self.settings.llm.provider:
-            raise ValueError("LLM provider not configured in settings")
+    def __init__(self, client: Any = None):
+        """Initialize the LLM service.
 
-        logger.info(
-            f"Initializing LLM service for provider: {self.settings.llm.provider}"
-        )
-
-        # Configure the OpenAI client
-        self.client = instructor.patch(
-            AsyncOpenAI(
-                api_key=self.settings.llm.openai_api_key,
-                base_url=self.settings.llm.base_url,
-            )
-        )
-        self.model = self.settings.llm.model
+        Args:
+            client: Optional pre-built instructor client (tests inject a mock).
+        """
+        self.config = get_settings().llm
+        self.client = client or instructor.from_litellm(litellm.acompletion)
+        logger.info(f"LLM service ready, default model: {self.config.model}")
 
     async def analyze_code(
-        self, file_path: str, code_content: str, analysis_type: str
+        self,
+        file_path: str,
+        code_content: str,
+        analysis_type: str,
+        tier: str = "review",
     ) -> List[Dict[str, Any]]:
         """
         Analyze code content using the configured LLM.
@@ -86,20 +81,22 @@ class LLMService:
             file_path: The path of the file being analyzed.
             code_content: The content of the code to analyze.
             analysis_type: The type of analysis to perform (e.g., 'bug', 'performance').
+            tier: Pipeline tier used to pick the model (see LLMConfig.tiers).
 
         Returns:
             A list of validated issues found in the code.
+
+        Raises:
+            LLMAnalysisError: If the provider call fails. Never returns an
+                empty list to mask a failure.
         """
+        model = self.config.model_for(tier)
         prompt = self._create_prompt(file_path, code_content, analysis_type)
 
         try:
-            logger.debug(
-                f"Sending request to LLM for {analysis_type} analysis of {file_path}"
-            )
-
-            # Use instructor to get structured output
+            logger.debug(f"LLM {analysis_type} analysis of {file_path} via {model}")
             response: AIAnalysisResult = await self.client.chat.completions.create(
-                model=self.model,
+                model=model,
                 response_model=AIAnalysisResult,
                 messages=[
                     {
@@ -108,20 +105,23 @@ class LLMService:
                     },
                     {"role": "user", "content": prompt},
                 ],
-                max_retries=2,
+                max_retries=self.config.max_retries,
+                timeout=self.config.request_timeout,
+                fallbacks=self.config.fallback_models or None,
+                api_base=self.config.api_base,
             )
-
-            # Convert Pydantic models to dictionaries for consistent output
-            validated_issues = [issue.model_dump() for issue in response.issues]
-
-            logger.info(
-                f"LLM analysis for {file_path} found {len(validated_issues)} issues."
-            )
-            return validated_issues
-
         except Exception as e:
-            logger.error(f"Error during LLM API call for {file_path}: {e}")
-            return []
+            logger.error(f"LLM call failed for {file_path} via {model}: {e}")
+            raise LLMAnalysisError(
+                f"LLM analysis failed for {file_path}: {e}",
+                details={"model": model, "file_path": file_path},
+            ) from e
+
+        validated_issues = [issue.model_dump() for issue in response.issues]
+        logger.info(
+            f"LLM analysis for {file_path} found {len(validated_issues)} issues."
+        )
+        return validated_issues
 
     def _create_prompt(
         self, file_path: str, code_content: str, analysis_type: str

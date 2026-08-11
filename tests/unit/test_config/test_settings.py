@@ -120,10 +120,10 @@ class TestConfigModels:
     def test_llm_config_defaults(self):
         """Test LLMConfig default values."""
         config = LLMConfig()
-        assert config.provider == "ollama"
-        assert config.base_url is None
-        assert config.model is None
-        assert config.openai_api_key == ""
+        assert config.model == "openai/gpt-4o"
+        assert config.fallback_models == []
+        assert config.tiers == {}
+        assert config.api_base is None
 
     def test_agent_config_defaults(self):
         """Test AgentConfig default values."""
@@ -178,8 +178,7 @@ api_url = "https://api.github.com"
 timeout = 60
 
 [llm]
-provider = "openai"
-openai_api_key = "test-key"
+model = "openai/gpt-4o"
 
 [agent]
 max_analysis_time = 600
@@ -213,7 +212,7 @@ secret_key = "test-secret-key"
                             "result_backend": "redis://localhost:6379/0",
                         },
                         "github": {"api_url": "https://api.github.com", "timeout": 60},
-                        "llm": {"provider": "openai", "openai_api_key": "test-key"},
+                        "llm": {"model": "openai/gpt-4o"},
                         "agent": {"max_analysis_time": 600},
                         "cache": {"ttl_analysis_results": 7200},
                         "security": {"secret_key": "test-secret-key"},
@@ -263,7 +262,7 @@ secret_key = "test-secret-key"
                             "result_backend": "$TEST_REDIS_URL",
                         },
                         "github": {},
-                        "llm": {"openai_api_key": ""},
+                        "llm": {},
                         "agent": {},
                         "cache": {},
                         "security": {"secret_key": "test-secret"},

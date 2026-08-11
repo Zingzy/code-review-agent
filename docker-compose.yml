@@ -18,7 +18,8 @@ services:
     image: redis:latest # reccomended by official docker hub page
     container_name: code_review_redis
     ports:
-      - "6379:6379"
+      # Conflicting with local Redis instances, so we map to 6380
+      - "6380:6379"
 
   # FastAPI Web Application
   web:

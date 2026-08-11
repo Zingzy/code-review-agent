@@ -16,6 +16,7 @@ dependencies = [
     "langchain-core>=0.3.0",
     "langchain-openai>=0.3.33",
     "langgraph>=0.6.7",
+    "litellm>=1.80.0",
     "loguru>=0.7.3",
     "openai>=1.107.1",
     "psycopg2-binary>=2.9.10",
