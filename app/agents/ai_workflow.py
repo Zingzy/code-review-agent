@@ -35,6 +35,18 @@ class AIAnalysisState(TypedDict):
     llm_service: LLMService
 
 
+def compute_quality_score(
+    severity_breakdown: Dict[str, int], total_files: int
+) -> float:
+    """0-100 score: weighted issue penalty averaged over analyzed files."""
+    weights = {"critical": 25.0, "high": 10.0, "medium": 4.0, "low": 1.0}
+    penalty = sum(
+        weights.get(severity, 1.0) * count
+        for severity, count in severity_breakdown.items()
+    )
+    return round(max(0.0, 100.0 - penalty / max(total_files, 1)), 1)
+
+
 class AIWorkflow:
     """
     Orchestrates an AI agent's decision-making process for code review.
@@ -166,6 +178,9 @@ class AIWorkflow:
             "total_issues": total_issues,
             "severity_breakdown": severity_breakdown,
             "issue_type_breakdown": type_breakdown,
+            "code_quality_score": compute_quality_score(
+                severity_breakdown, total_files
+            ),
             "overall_summary": f"AI analysis complete. Found {total_issues} issues across {total_files} files.",
         }
 
