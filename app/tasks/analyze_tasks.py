@@ -341,6 +341,8 @@ def analyze_pr_task(
                         "filename": file_path,
                         "language": language,
                         "content": file_content,
+                        "patch": file_info.get("patch"),
+                        "status": file_info.get("status"),
                         "additions": file_info.get("additions", 0),
                         "deletions": file_info.get("deletions", 0),
                         "changes": file_info.get("changes", 0),
