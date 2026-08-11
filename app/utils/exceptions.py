@@ -128,6 +128,22 @@ class LLMAnalysisError(CodeReviewerException):
         )
 
 
+class WorkspaceError(CodeReviewerException):
+    """Raised when building an ephemeral review workspace fails.
+
+    Callers may degrade to a toolless review — this error never carries
+    credentials (git output is redacted before it gets here).
+    """
+
+    def __init__(self, message: str, details: dict = None):
+        super().__init__(
+            message=message,
+            error_code="WORKSPACE_ERROR",
+            details=details,
+            status_code=500,
+        )
+
+
 # Exception Handlers
 
 
@@ -306,6 +322,8 @@ __all__ = [
     "InvalidRepositoryException",
     "GitHubAPIException",
     "RateLimitExceededException",
+    "LLMAnalysisError",
+    "WorkspaceError",
     # Exception handlers
     "setup_exception_handlers",
 ]

@@ -65,6 +65,14 @@ class GitHubConfig(BaseModel):
     max_file_size_kb: int = 1024
 
 
+class WorkspaceConfig(BaseModel):
+    """Ephemeral per-review checkout configuration."""
+
+    enabled: bool = True
+    root_dir: str = "/tmp/code-review-workspaces"
+    fetch_depth: int = 50
+
+
 class LLMConfig(BaseModel):
     """LLM configuration.
 
@@ -92,6 +100,7 @@ class AgentConfig(BaseModel):
 
     max_analysis_time: int = 300
     max_concurrent_analyses: int = 5
+    max_tool_rounds: int = 6
     retry_attempts: int = 3
     analysis_languages: List[str] = [
         "python",
@@ -133,6 +142,7 @@ class Settings(BaseModel):
     redis: RedisConfig
     celery: CeleryConfig
     github: GitHubConfig
+    workspace: WorkspaceConfig
     llm: LLMConfig
     agent: AgentConfig
     cache: CacheConfig
@@ -171,6 +181,7 @@ def load_config() -> Settings:
         redis=RedisConfig(**config_data.get("redis", {})),
         celery=CeleryConfig(**config_data.get("celery", {})),
         github=GitHubConfig(**config_data.get("github", {})),
+        workspace=WorkspaceConfig(**config_data.get("workspace", {})),
         llm=LLMConfig(**config_data.get("llm", {})),
         agent=AgentConfig(**config_data.get("agent", {})),
         cache=CacheConfig(**config_data.get("cache", {})),

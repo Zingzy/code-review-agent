@@ -13,6 +13,7 @@ from app.config.settings import (
     RedisConfig,
     CeleryConfig,
     GitHubConfig,
+    WorkspaceConfig,
     LLMConfig,
     AgentConfig,
     CacheConfig,
@@ -293,6 +294,7 @@ class TestSettingsGlobals:
                     broker_url="redis://localhost", result_backend="redis://localhost"
                 ),
                 github=GitHubConfig(),
+                workspace=WorkspaceConfig(),
                 llm=LLMConfig(),
                 agent=AgentConfig(),
                 cache=CacheConfig(),
@@ -320,6 +322,7 @@ class TestSettingsGlobals:
                     broker_url="redis://localhost", result_backend="redis://localhost"
                 ),
                 github=GitHubConfig(),
+                workspace=WorkspaceConfig(),
                 llm=LLMConfig(),
                 agent=AgentConfig(),
                 cache=CacheConfig(),

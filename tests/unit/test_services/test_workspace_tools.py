@@ -1,0 +1,55 @@
+"""Read-only investigation tools over a workspace."""
+
+import pytest
+
+from app.agents.tools.workspace_tools import (
+    TOOL_DEFINITIONS,
+    execute_tool,
+    grep,
+    read_file,
+)
+from app.services.workspace import Workspace
+
+
+@pytest.fixture
+def ws(tmp_path):
+    head = tmp_path / "head"; base = tmp_path / "base"
+    head.mkdir(); base.mkdir()
+    (head / "app.py").write_text("def handler():\n    return 42\n")
+    (head / "util.py").write_text("VALUE = 'handler-target'\n")
+    (base / "app.py").write_text("def handler():\n    return 41\n")
+    return Workspace(root=str(tmp_path), head_dir=str(head), base_dir=str(base))
+
+
+def test_grep_finds_matches_with_lines(ws):
+    out = grep(ws, "handler")
+    assert "app.py" in out and "util.py" in out
+    assert ":1:" in out  # file:line format
+
+
+def test_grep_no_matches_says_so(ws):
+    assert "no matches" in grep(ws, "zzz_not_there").lower()
+
+
+def test_read_file_numbers_lines_and_slices(ws):
+    out = read_file(ws, "app.py", start_line=2, end_line=2)
+    assert "2" in out and "return 42" in out and "def handler" not in out
+
+
+def test_read_base_reads_old_version(ws):
+    out = execute_tool(ws, "read_base", {"path": "app.py"})
+    assert "return 41" in out
+
+
+def test_path_escape_is_blocked(ws):
+    out = read_file(ws, "../../../etc/passwd")
+    assert "invalid path" in out.lower()
+
+
+def test_execute_tool_unknown_name(ws):
+    assert "unknown tool" in execute_tool(ws, "rm_rf", {}).lower()
+
+
+def test_tool_definitions_are_openai_format():
+    names = {t["function"]["name"] for t in TOOL_DEFINITIONS}
+    assert names == {"grep", "read_file", "read_base"}

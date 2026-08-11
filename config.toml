@@ -33,6 +33,11 @@ max_retries = 3
 max_files_per_pr = 50
 max_file_size_kb = 1024  # 1MB
 
+[workspace]
+enabled = true
+root_dir = "/tmp/code-review-workspaces"
+fetch_depth = 50
+
 [llm]
 # LiteLLM model strings: "<provider>/<model>". Keys come from .env only.
 model = "anthropic/claude-sonnet-5"
@@ -50,6 +55,7 @@ max_retries = 2
 max_analysis_time = 300  # 5 minutes
 chunk_size = 1000
 max_concurrent_analyses = 5
+max_tool_rounds = 6
 retry_attempts = 3
 analysis_languages = ["python", "javascript", "typescript", "java", "go", "rust", "cpp", "c#", "php", "ruby"]
 
