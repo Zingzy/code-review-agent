@@ -34,10 +34,16 @@ max_files_per_pr = 50
 max_file_size_kb = 1024  # 1MB
 
 [llm]
-provider = "openai"
-base_url = "https://text.pollinations.ai/openai"
-model = "openai"
-openai_api_key = "$OPENAI_API_KEY"
+# LiteLLM model strings: "<provider>/<model>". Keys come from .env only.
+model = "openai/gpt-4o"
+fallback_models = []
+request_timeout = 120
+max_retries = 2
+
+[llm.tiers]
+# Optional per-stage overrides, e.g.:
+# synthesis = "anthropic/claude-sonnet-4-5"
+# review = "ollama/qwen3"
 
 
 [agent]

@@ -6,7 +6,7 @@ import os
 import re
 import toml
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 from pydantic import BaseModel
 from dotenv import load_dotenv
 
@@ -66,12 +66,25 @@ class GitHubConfig(BaseModel):
 
 
 class LLMConfig(BaseModel):
-    """LLM configuration"""
+    """LLM configuration.
 
-    provider: str = "ollama"
-    base_url: Optional[str] = None
-    model: Optional[str] = None
-    openai_api_key: str = ""
+    Model strings use LiteLLM's provider-prefixed format, e.g.
+    "openai/gpt-4o", "anthropic/claude-sonnet-4-5", "ollama/qwen3",
+    "hosted_vllm/meta-llama/Llama-3.3-70B-Instruct".
+    API keys are read from the environment (OPENAI_API_KEY,
+    ANTHROPIC_API_KEY, ...) and must never live in config files.
+    """
+
+    model: str = "openai/gpt-4o"
+    fallback_models: List[str] = []
+    tiers: Dict[str, str] = {}
+    request_timeout: int = 120
+    max_retries: int = 2
+    api_base: Optional[str] = None
+
+    def model_for(self, tier: str) -> str:
+        """Model for a pipeline tier, falling back to the default model."""
+        return self.tiers.get(tier, self.model)
 
 
 class AgentConfig(BaseModel):
