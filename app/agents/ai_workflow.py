@@ -13,6 +13,7 @@ from langgraph.graph import END, StateGraph
 from app.agents.tools.ai_tools import analyze_code_with_ai
 from app.config.settings import get_settings
 from app.services.llm_service import LLMService
+from app.services.workspace import Workspace
 from app.utils.logger import logger
 
 
@@ -34,6 +35,7 @@ class AIAnalysisState(TypedDict):
     analysis_results: List[FileAnalysis]
     final_summary: Dict[str, Any]
     llm_service: LLMService
+    workspace: Optional[Workspace]
 
 
 def compute_quality_score(
@@ -77,7 +79,10 @@ class AIWorkflow:
         return workflow.compile()
 
     async def run(
-        self, pr_data: Dict[str, Any], files_data: List[Dict[str, Any]]
+        self,
+        pr_data: Dict[str, Any],
+        files_data: List[Dict[str, Any]],
+        workspace: Optional[Workspace] = None,
     ) -> Dict[str, Any]:
         """
         Run the intelligent analysis workflow.
@@ -91,6 +96,7 @@ class AIWorkflow:
             "analysis_results": [],
             "final_summary": {},
             "llm_service": llm_service,
+            "workspace": workspace,
         }
         final_state = await self.graph.ainvoke(initial_state)
         return self._format_output(final_state)
@@ -125,6 +131,7 @@ class AIWorkflow:
         semaphore = asyncio.Semaphore(max_concurrency)
         files_by_path = {f.get("filename"): f for f in state["files_data"]}
         llm_service = state["llm_service"]
+        workspace = state.get("workspace")
         pr_context = {
             "title": state["pr_data"].get("title", ""),
             "body": state["pr_data"].get("body", ""),
@@ -143,6 +150,7 @@ class AIWorkflow:
                     file_data["content"],
                     patch=file_data.get("patch"),
                     pr_context=pr_context,
+                    workspace=workspace,
                 )
             return {"file_path": file_path, "issues": issues}
 

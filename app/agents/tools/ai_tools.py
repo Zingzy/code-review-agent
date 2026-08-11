@@ -9,6 +9,7 @@ from typing import Dict, Any, List, Optional
 
 
 from app.services.llm_service import LLMService
+from app.services.workspace import Workspace
 from app.utils.logger import logger
 
 
@@ -18,6 +19,7 @@ async def analyze_code_with_ai(
     code_content: str,
     patch: Optional[str] = None,
     pr_context: Optional[Dict[str, str]] = None,
+    workspace: Optional[Workspace] = None,
 ) -> List[Dict[str, Any]]:
     """
     A tool that uses an AI model to analyze a code file for various issues.
@@ -28,6 +30,7 @@ async def analyze_code_with_ai(
         code_content: The actual content of the file.
         patch: Unified diff for this file in the PR, if available.
         pr_context: PR intent — {"title": ..., "body": ...}.
+        workspace: Optional per-review checkout the model may investigate.
 
     Returns:
         A list of issues found by the AI model, validated against the required schema.
@@ -35,7 +38,12 @@ async def analyze_code_with_ai(
     analysis_type = "comprehensive"  # Defaulting to comprehensive for now
     logger.info(f"Executing AI-powered analysis for {file_path}")
     issues = await llm_service.analyze_code(
-        file_path, code_content, analysis_type, patch=patch, pr_context=pr_context
+        file_path,
+        code_content,
+        analysis_type,
+        patch=patch,
+        pr_context=pr_context,
+        workspace=workspace,
     )
     logger.info(
         f"AI analysis for {file_path} completed, found {len(issues)} issues."

@@ -5,8 +5,9 @@ Modern AI agent that makes intelligent decisions about code analysis
 using LangGraph workflow and specialized Python analysis tools.
 """
 
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from app.agents.ai_workflow import AIWorkflow
+from app.services.workspace import Workspace
 from app.utils.logger import logger
 
 
@@ -26,7 +27,10 @@ class LangGraphAnalyzer:
         logger.info("AI-driven analyzer initialized")
 
     async def analyze_pr(
-        self, pr_data: Dict[str, Any], files_data: List[Dict[str, Any]]
+        self,
+        pr_data: Dict[str, Any],
+        files_data: List[Dict[str, Any]],
+        workspace: Optional[Workspace] = None,
     ) -> Dict[str, Any]:
         """
         Analyze a pull request using, AI-driven workflow.
@@ -34,6 +38,7 @@ class LangGraphAnalyzer:
         Args:
             pr_data: Pull request metadata from GitHub.
             files_data: List of changed files with content and metadata.
+            workspace: Optional per-review checkout the model may investigate.
 
         Returns:
             A dictionary containing the analysis results.
@@ -44,7 +49,7 @@ class LangGraphAnalyzer:
 
         try:
             # The workflow will handle file filtering internally
-            results = await self.workflow.run(pr_data, files_data)
+            results = await self.workflow.run(pr_data, files_data, workspace=workspace)
 
             logger.info(
                 f"AI analysis completed for PR: {pr_data.get('title', 'Unknown')}"

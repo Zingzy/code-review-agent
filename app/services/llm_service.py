@@ -5,14 +5,17 @@ Handles all interactions with the Large Language Model (LLM) provider,
 including prompt formatting, API calls, and response parsing/validation.
 """
 
+import json
 from typing import Any, Dict, List, Optional
 
 import instructor
 import litellm
 from pydantic import BaseModel, Field, field_validator
 
+from app.agents.tools.workspace_tools import TOOL_DEFINITIONS, execute_tool
 from app.config.settings import get_settings
 from app.models.database import IssueType, IssueSeverity
+from app.services.workspace import Workspace
 from app.utils.exceptions import LLMAnalysisError
 from app.utils.logger import logger
 
@@ -75,6 +78,7 @@ class LLMService:
         patch: Optional[str] = None,
         pr_context: Optional[Dict[str, str]] = None,
         tier: str = "review",
+        workspace: Optional[Workspace] = None,
     ) -> List[Dict[str, Any]]:
         """
         Analyze code content using the configured LLM.
@@ -88,6 +92,8 @@ class LLMService:
                 context).
             pr_context: PR intent — {"title": ..., "body": ...}.
             tier: Pipeline tier used to pick the model (see LLMConfig.tiers).
+            workspace: Optional per-review checkout; when present the model
+                may investigate it with read-only tools before answering.
 
         Returns:
             A list of validated issues found in the code.
@@ -101,18 +107,38 @@ class LLMService:
             file_path, code_content, analysis_type, patch, pr_context
         )
 
+        system_content = (
+            "You are an expert code reviewer. Analyze the provided code and "
+            "identify issues. Respond only with the structured JSON as requested."
+        )
+        if workspace is not None:
+            system_content += (
+                " You have grep, read_file, and read_base tools over the "
+                "repository checkout — verify claims against the actual code "
+                "before flagging an issue."
+            )
+        messages: List[Dict[str, Any]] = [
+            {"role": "system", "content": system_content},
+            {"role": "user", "content": prompt},
+        ]
+
         try:
             logger.debug(f"LLM {analysis_type} analysis of {file_path} via {model}")
+            if workspace is not None:
+                max_rounds = get_settings().agent.max_tool_rounds
+                messages = await self._investigate(
+                    messages, model, workspace, max_rounds
+                )
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": "Investigation complete. Now produce your final findings as the structured result.",
+                    }
+                )
             response: AIAnalysisResult = await self.client.chat.completions.create(
                 model=model,
                 response_model=AIAnalysisResult,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "You are an expert code reviewer. Analyze the provided code and identify issues. Respond only with the structured JSON as requested.",
-                    },
-                    {"role": "user", "content": prompt},
-                ],
+                messages=messages,
                 max_retries=self.config.max_retries,
                 timeout=self.config.request_timeout,
                 fallbacks=self.config.fallback_models or None,
@@ -130,6 +156,58 @@ class LLMService:
             f"LLM analysis for {file_path} found {len(validated_issues)} issues."
         )
         return validated_issues
+
+    async def _investigate(
+        self,
+        messages: List[Dict[str, Any]],
+        model: str,
+        workspace: Workspace,
+        max_rounds: int,
+    ) -> List[Dict[str, Any]]:
+        """Let the model gather evidence with read-only tools, bounded by
+        max_rounds. Returns the extended transcript for the structured
+        finish; tool failures are reported to the model, never raised."""
+        for _ in range(max_rounds):
+            response = await litellm.acompletion(
+                model=model,
+                messages=messages,
+                tools=TOOL_DEFINITIONS,
+                timeout=self.config.request_timeout,
+            )
+            message = response.choices[0].message
+            tool_calls = getattr(message, "tool_calls", None)
+            if not tool_calls:
+                if getattr(message, "content", None):
+                    messages.append({"role": "assistant", "content": message.content})
+                break
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": getattr(message, "content", None),
+                    "tool_calls": [
+                        {
+                            "id": call.id,
+                            "type": "function",
+                            "function": {
+                                "name": call.function.name,
+                                "arguments": call.function.arguments,
+                            },
+                        }
+                        for call in tool_calls
+                    ],
+                }
+            )
+            for call in tool_calls:
+                try:
+                    arguments = json.loads(call.function.arguments or "{}")
+                except json.JSONDecodeError as e:
+                    result = f"Invalid tool arguments: {e}"
+                else:
+                    result = execute_tool(workspace, call.function.name, arguments)
+                messages.append(
+                    {"role": "tool", "tool_call_id": call.id, "content": result}
+                )
+        return messages
 
     def _create_prompt(
         self,

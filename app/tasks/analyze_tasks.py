@@ -12,8 +12,10 @@ import os
 
 from app.tasks.celery_app import celery
 from app.services.github import GitHubService
+from app.services.workspace import WorkspaceManager
 from app.utils.language_detection import LanguageDetector
 from app.config.database import get_database_manager
+from app.config.settings import get_settings
 from app.agents.analyzer import LangGraphAnalyzer
 from app.models.database import (
     AnalysisTask,
@@ -26,6 +28,7 @@ from app.utils.exceptions import (
     GitHubAPIException,
     InvalidRepositoryException,
     RateLimitExceededException,
+    WorkspaceError,
 )
 
 
@@ -353,6 +356,26 @@ def analyze_pr_task(
             except Exception as e:
                 logger.error(f"Error processing file {file_path}: {e}")
 
+        # Build an ephemeral workspace so the model can investigate the repo;
+        # failure degrades gracefully to a toolless review.
+        workspace = None
+        settings = get_settings()
+        if settings.workspace.enabled:
+            try:
+                manager = WorkspaceManager(
+                    root_dir=settings.workspace.root_dir,
+                    fetch_depth=settings.workspace.fetch_depth,
+                )
+                workspace = manager.create(
+                    f"https://github.com/{pr_metadata['base']['repo']}",
+                    head_sha=pr_metadata["head"]["sha"],
+                    base_sha=pr_metadata["base"]["sha"],
+                    token=github_token,
+                    head_repo_url=f"https://github.com/{pr_metadata['head']['repo']}",
+                )
+            except WorkspaceError as e:
+                logger.warning(f"Workspace unavailable, reviewing without tools: {e}")
+
         # Run LangGraph analysis
         run_async_in_celery(
             update_task_status(
@@ -372,7 +395,9 @@ def analyze_pr_task(
 
         try:
             analysis_results = run_async_in_celery(
-                langgraph_analyzer.analyze_pr(pr_metadata, files_for_analysis)
+                langgraph_analyzer.analyze_pr(
+                    pr_metadata, files_for_analysis, workspace=workspace
+                )
             )
 
             # Check if the analysis returned an error result
@@ -399,6 +424,8 @@ def analyze_pr_task(
                 update_task_status(task_uuid, TaskStatus.FAILED, 0.0, error_msg)
             )
             return {"error": error_msg, "task_id": task_id}
+        finally:
+            workspace and workspace.cleanup()
 
         # Update progress after analysis
         run_async_in_celery(
