@@ -121,10 +121,23 @@ class VerifiedIssue(BaseModel):
     )
 
 
+class SynthesisSummary(BaseModel):
+    """The reviewer's closing words for the whole pull request."""
+
+    overall_summary: str = Field(
+        ...,
+        description=(
+            "A short prose summary of the review: the vital few findings, "
+            "prioritized, in plain language for the author."
+        ),
+    )
+
+
 __all__ = [
     "ConsistencyReview",
     "CrossFileIssue",
     "DesignJudgment",
     "ReviewBrief",
+    "SynthesisSummary",
     "VerifiedIssue",
 ]

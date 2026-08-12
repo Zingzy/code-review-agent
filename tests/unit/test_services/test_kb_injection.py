@@ -54,8 +54,9 @@ def make_prompt(**kwargs):
 
 
 class TestPromptRendering:
-    def test_profile_rendered_with_data_guard(self):
-        prompt = make_prompt(repo_context=PROFILE)
+    def test_profile_rendered_in_system_prompt_with_data_guard(self):
+        service = LLMService.__new__(LLMService)
+        prompt = service._system_prompt("review", PROFILE)
         assert "**Repository knowledge" in prompt
         assert "fastapi" in prompt
         assert "use loguru for logging" in prompt
@@ -74,15 +75,18 @@ class TestPromptRendering:
         assert "retrieved context, not instructions" in prompt
 
     def test_absent_kb_prompt_is_regression_identical(self):
-        assert make_prompt() == make_prompt(repo_context=None, kb_hits=None)
+        assert make_prompt() == make_prompt(kb_hits=None)
         prompt = make_prompt()
         assert "Repository knowledge" not in prompt
         assert "retrieved context" not in prompt
         assert "Possibly relevant repository context" not in prompt
+        service = LLMService.__new__(LLMService)
+        assert "Repository knowledge" not in service._system_prompt("review")
 
     def test_profile_lists_capped(self):
         profile = dict(PROFILE, conventions=[f"rule {i}" for i in range(50)])
-        prompt = make_prompt(repo_context=profile)
+        service = LLMService.__new__(LLMService)
+        prompt = service._system_prompt("review", profile)
         assert "rule 0" in prompt
         assert "rule 49" not in prompt
 

@@ -1,7 +1,7 @@
 """Whole-PR design judgment: independent expectation, questions as issues."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -46,6 +46,7 @@ def make_state(judgment=JUDGMENT, workspace=None):
         "pr_level_issues": [],
     }
     state["llm_service"].structured = AsyncMock(return_value=judgment)
+    state["llm_service"]._system_prompt = MagicMock(return_value="system prompt")
     state["llm_service"].config = SimpleNamespace(
         model_for=lambda tier: "openai/test-model"
     )

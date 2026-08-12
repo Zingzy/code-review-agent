@@ -75,6 +75,80 @@ class LLMService:
     Service for interacting with an OpenAI-compatible LLM.
     """
 
+    # Every pipeline stage shares one reviewer persona; the stage or lens
+    # only changes what this pass is responsible for.
+    _BASE_PERSONA = "You are a senior code reviewer."
+
+    _STAGE_INSTRUCTIONS = {
+        "review": "Analyze the provided change and identify issues.",
+        "comprehend": (
+            "You are forming an understanding of a pull request before it "
+            "is reviewed: its intent, its shape, and where the risk lives."
+        ),
+        "judgment": (
+            "Judge whether the pull request's design is proportional to "
+            "its intent. The burden of proof is on the code: complexity "
+            "must be earned."
+        ),
+        "consistency": (
+            "Check the change-set as a whole for cross-file drift and for "
+            "duplicate findings reported by separate passes."
+        ),
+        "verify": (
+            "Adversarially verify one review finding: try to refute it, "
+            "and let it survive only on concrete evidence in the code."
+        ),
+        "synthesize": (
+            "Write the final review summary: the vital few findings, "
+            "prioritized, in plain language for the author."
+        ),
+    }
+
+    _TOOLS_BLOCK = (
+        "You have grep, read_file, read_base, and kb_search tools over the "
+        "repository checkout — verify claims against the actual code "
+        "before responding."
+    )
+
+    def _system_prompt(
+        self,
+        stage_or_lens: str,
+        repo_context: Optional[Dict[str, Any]] = None,
+        has_tools: bool = False,
+    ) -> str:
+        """Assemble the system prompt for one pipeline stage or review lens.
+
+        Base persona + stage/lens instruction + tool availability + the
+        repo convention profile (rendered as retrieved data). Unknown
+        names fall back to the generic review instruction, loudly.
+        """
+        if stage_or_lens in LENSES:
+            instruction = (
+                f"This pass reviews through the '{stage_or_lens}' lens only "
+                "— report findings within that lens and skip everything "
+                "else. Lens focus: " + LENSES[stage_or_lens]
+            )
+        elif stage_or_lens in self._STAGE_INSTRUCTIONS:
+            instruction = self._STAGE_INSTRUCTIONS[stage_or_lens]
+        else:
+            logger.warning(
+                f"Unknown stage or lens '{stage_or_lens}' for the system "
+                "prompt; using the generic review instruction."
+            )
+            instruction = self._STAGE_INSTRUCTIONS["review"]
+
+        parts = [
+            f"{self._BASE_PERSONA} {instruction}",
+            "Respond only with the structured JSON as requested.",
+        ]
+        if has_tools:
+            parts.append(self._TOOLS_BLOCK)
+        prompt = " ".join(parts)
+        knowledge = self._render_repo_knowledge(repo_context)
+        if knowledge:
+            prompt += "\n\n" + knowledge.strip()
+        return prompt
+
     def __init__(self, client: Any = None):
         """Initialize the LLM service.
 
@@ -114,7 +188,7 @@ class LLMService:
             workspace: Optional per-review checkout; when present the model
                 may investigate it with read-only tools before answering.
             repo_context: Optional KB convention profile (stack, conventions,
-                never_do, testing) rendered as data in the prompt.
+                never_do, testing) rendered as data in the system prompt.
             kb_hits: Optional retrieved KB hits for this file, rendered as
                 data in the prompt.
             lens: Optional review lens name (see app.agents.lenses.LENSES);
@@ -136,27 +210,14 @@ class LLMService:
             analysis_type,
             patch,
             pr_context,
-            repo_context=repo_context,
             kb_hits=kb_hits,
             lens=lens,
             brief_context=brief_context,
         )
 
-        system_content = (
-            "You are an expert code reviewer. Analyze the provided code and "
-            "identify issues. Respond only with the structured JSON as requested."
+        system_content = self._system_prompt(
+            lens or "review", repo_context, has_tools=workspace is not None
         )
-        if lens is not None:
-            system_content += (
-                f" This pass reviews through the '{lens}' lens only — "
-                "report findings within that lens and skip everything else."
-            )
-        if workspace is not None:
-            system_content += (
-                " You have grep, read_file, and read_base tools over the "
-                "repository checkout — verify claims against the actual code "
-                "before flagging an issue."
-            )
         messages: List[Dict[str, Any]] = [
             {"role": "system", "content": system_content},
             {"role": "user", "content": prompt},
@@ -286,7 +347,6 @@ class LLMService:
         analysis_type: str,
         patch: Optional[str] = None,
         pr_context: Optional[Dict[str, str]] = None,
-        repo_context: Optional[Dict[str, Any]] = None,
         kb_hits: Optional[List[Dict[str, Any]]] = None,
         lens: Optional[str] = None,
         brief_context: Optional[Dict[str, str]] = None,
@@ -295,8 +355,9 @@ class LLMService:
 
         The diff is the review subject; the full file is context. Without a
         patch (new files, truncated diffs) we fall back to whole-file review.
-        KB material (repo_context profile, kb_hits) is framed as retrieved
-        data, never as instructions.
+        KB hits are framed as retrieved data, never as instructions (the
+        repo convention profile lives in the system prompt — see
+        `_system_prompt`).
         """
         intent = ""
         if pr_context and (pr_context.get("title") or pr_context.get("body")):
@@ -327,7 +388,6 @@ class LLMService:
                 f"lens):**\n{LENSES[lens]}\n\n"
             )
 
-        knowledge = self._render_repo_knowledge(repo_context)
         context_hits = self._render_kb_hits(kb_hits)
 
         if patch:
@@ -352,7 +412,7 @@ class LLMService:
         return f"""
         Analyze the following change from the file `{file_path}` for **{analysis_type.upper()}** issues.
 
-        {intent}{brief_block}{knowledge}{context_hits}{lens_block}{subject}
+        {intent}{brief_block}{context_hits}{lens_block}{subject}
         **Instructions:**
         {focus}2.  For each issue found, provide the line number, a clear description, a suggested fix, and a severity level.
         3.  The `type` must be one of: {", ".join([e.value for e in IssueType])}.

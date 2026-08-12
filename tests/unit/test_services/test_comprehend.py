@@ -1,6 +1,6 @@
 """Comprehend stage: full-diff review brief, capped digest, loud failures."""
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -22,6 +22,8 @@ BRIEF = ReviewBrief(
 
 
 def make_state(files_data=None):
+    llm_service = AsyncMock()
+    llm_service._system_prompt = MagicMock(return_value="system prompt")
     return {
         "pr_data": {"title": "Add rate limiting", "body": "Protects the API"},
         "files_data": files_data
@@ -29,7 +31,7 @@ def make_state(files_data=None):
         "critical_files": [],
         "analysis_results": [],
         "final_summary": {},
-        "llm_service": AsyncMock(),
+        "llm_service": llm_service,
         "brief": None,
     }
 

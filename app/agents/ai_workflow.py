@@ -15,6 +15,7 @@ from app.agents.pipeline_models import (
     ConsistencyReview,
     DesignJudgment,
     ReviewBrief,
+    SynthesisSummary,
     VerifiedIssue,
 )
 from app.agents.tools.ai_tools import analyze_code_with_ai
@@ -197,11 +198,7 @@ class AIWorkflow:
         messages = [
             {
                 "role": "system",
-                "content": (
-                    "You are a senior code reviewer forming an understanding "
-                    "of a pull request before reviewing it. Respond only "
-                    "with the structured JSON as requested."
-                ),
+                "content": state["llm_service"]._system_prompt("comprehend"),
             },
             {"role": "user", "content": prompt},
         ]
@@ -243,18 +240,11 @@ class AIWorkflow:
         llm_service = state["llm_service"]
         prompt = self._design_judgment_prompt(state)
         workspace = state.get("workspace")
-        system_content = (
-            "You are a senior code reviewer judging whether a pull "
-            "request's design is proportional to its intent. The burden "
-            "of proof is on the code: complexity must be earned. Respond "
-            "only with the structured JSON as requested."
+        system_content = llm_service._system_prompt(
+            "judgment",
+            state.get("repo_context"),
+            has_tools=workspace is not None,
         )
-        if workspace is not None:
-            system_content += (
-                " You have grep, read_file, read_base, and kb_search tools "
-                "over the repository checkout — verify claims against the "
-                "actual code before judging."
-            )
         messages: List[Dict[str, Any]] = [
             {"role": "system", "content": system_content},
             {"role": "user", "content": prompt},
@@ -462,11 +452,7 @@ class AIWorkflow:
         messages: List[Dict[str, Any]] = [
             {
                 "role": "system",
-                "content": (
-                    "You are a senior code reviewer checking a change-set "
-                    "for cross-file consistency and duplicate findings. "
-                    "Respond only with the structured JSON as requested."
-                ),
+                "content": llm_service._system_prompt("consistency"),
             },
             {"role": "user", "content": prompt},
         ]
@@ -539,6 +525,9 @@ class AIWorkflow:
         llm_service = state["llm_service"]
         workspace = state.get("workspace")
         files_by_path = {f.get("filename"): f for f in state["files_data"]}
+        system_content = llm_service._system_prompt(
+            "verify", has_tools=workspace is not None
+        )
 
         def needs_verification(issue: Dict[str, Any]) -> bool:
             return (
@@ -565,18 +554,6 @@ class AIWorkflow:
                 "Try to REFUTE this finding against the actual code. "
                 "Default to refuted when evidence is missing."
             )
-            system_content = (
-                "You are an adversarial verifier of code review findings. "
-                "Your job is to refute the finding, not to defend it; only "
-                "findings backed by concrete evidence in the code survive. "
-                "Respond only with the structured JSON as requested."
-            )
-            if workspace is not None:
-                system_content += (
-                    " You have grep, read_file, read_base, and kb_search "
-                    "tools over the repository checkout — check the actual "
-                    "code before deciding."
-                )
             messages: List[Dict[str, Any]] = [
                 {"role": "system", "content": system_content},
                 {"role": "user", "content": prompt},
@@ -634,40 +611,134 @@ class AIWorkflow:
             ]
         return state
 
+    # The synthesis writer sees at most this many findings — the vital few,
+    # highest severity first; anything beyond is noise for a summary.
+    _SYNTHESIS_FINDINGS_CAP = 30
+
     async def synthesize_report_node(self, state: AIAnalysisState) -> AIAnalysisState:
-        """
-        Synthesizes all findings into a final report.
+        """Deterministic aggregation plus one LLM-written overall summary.
+
+        Questions to the author (`is_question`, including PR-level ones)
+        are surfaced separately in `questions_to_author` and never counted
+        in breakdowns or the quality score. Defects count when verified,
+        or when low severity (below the verification threshold); an
+        unverified medium+ issue that slipped past verify is excluded. A
+        provider failure writing the summary fails the run.
         """
         logger.info("AI is synthesizing the final report.")
         analysis_results = state["analysis_results"]
-        total_issues = sum(len(res.get("issues", [])) for res in analysis_results)
         total_files = len(analysis_results)
 
-        severity_breakdown = {"critical": 0, "high": 0, "medium": 0, "low": 0}
-        type_breakdown = {}
+        located = [
+            (PR_PSEUDO_FILE, issue) for issue in state["pr_level_issues"]
+        ] + [
+            (result["file_path"], issue)
+            for result in analysis_results
+            for issue in result.get("issues", [])
+        ]
+        questions = [
+            {**issue, "file_path": path}
+            for path, issue in located
+            if issue.get("is_question")
+        ]
+        counted = [
+            (path, issue)
+            for path, issue in located
+            if not issue.get("is_question")
+            and (
+                issue.get("verified")
+                or issue.get("severity", "low") not in self._VERIFY_SEVERITIES
+            )
+        ]
 
-        for result in analysis_results:
-            for issue in result.get("issues", []):
-                severity = issue.get("severity", "low")
-                issue_type = issue.get("type", "style")
-                if severity in severity_breakdown:
-                    severity_breakdown[severity] += 1
-                type_breakdown[issue_type] = type_breakdown.get(issue_type, 0) + 1
+        severity_breakdown = {"critical": 0, "high": 0, "medium": 0, "low": 0}
+        type_breakdown: Dict[str, int] = {}
+        for _, issue in counted:
+            severity = issue.get("severity", "low")
+            issue_type = issue.get("type", "style")
+            if severity in severity_breakdown:
+                severity_breakdown[severity] += 1
+            type_breakdown[issue_type] = type_breakdown.get(issue_type, 0) + 1
+
+        overall_summary = await self._write_overall_summary(
+            state, counted, len(questions)
+        )
 
         summary = {
             "total_files_analyzed": total_files,
-            "total_issues": total_issues,
+            "total_issues": len(counted),
             "severity_breakdown": severity_breakdown,
             "issue_type_breakdown": type_breakdown,
             "code_quality_score": compute_quality_score(
                 severity_breakdown, total_files
             ),
-            "overall_summary": f"AI analysis complete. Found {total_issues} issues across {total_files} files.",
+            "questions_to_author": questions,
+            "overall_summary": overall_summary,
         }
 
         state["final_summary"] = summary
-        logger.info("AI has synthesized the final report.")
+        logger.info(
+            f"AI has synthesized the final report: {len(counted)} issue(s), "
+            f"{len(questions)} question(s) to the author."
+        )
         return state
+
+    async def _write_overall_summary(
+        self,
+        state: AIAnalysisState,
+        counted: List[tuple],
+        question_count: int,
+    ) -> str:
+        """One structured call (tier `synthesize`) writing the closing prose:
+        the brief plus the surviving findings, highest severity first."""
+        severity_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+        ordered = sorted(
+            counted,
+            key=lambda item: severity_rank.get(item[1].get("severity", "low"), 4),
+        )
+        if len(ordered) > self._SYNTHESIS_FINDINGS_CAP:
+            logger.warning(
+                f"Synthesis findings cap {self._SYNTHESIS_FINDINGS_CAP}: "
+                f"summarizing only the top of {len(ordered)} findings."
+            )
+            ordered = ordered[: self._SYNTHESIS_FINDINGS_CAP]
+        finding_lines = "\n".join(
+            f"- {path} line {issue.get('line', 0)} "
+            f"({issue.get('severity', 'low')} {issue.get('type', '')}): "
+            f"{issue.get('description', '')}"
+            for path, issue in ordered
+        )
+
+        brief = state.get("brief")
+        brief_block = ""
+        if brief is not None:
+            brief_block = (
+                f"PR intent: {brief.intent}\n"
+                f"Change summary: {brief.change_summary}\n\n"
+            )
+        prompt = (
+            "Write the overall summary for this code review.\n\n"
+            f"{brief_block}"
+            "**Surviving findings (highest severity first):**\n"
+            f"{finding_lines or '(no findings survived review)'}\n\n"
+            f"There are also {question_count} question(s) to the author, "
+            "reported separately — do not restate them.\n\n"
+            "Summarize the vital few findings, prioritized, in plain "
+            "language for the author. A clean review deserves saying so "
+            "plainly."
+        )
+        llm_service = state["llm_service"]
+        messages: List[Dict[str, Any]] = [
+            {
+                "role": "system",
+                "content": llm_service._system_prompt("synthesize"),
+            },
+            {"role": "user", "content": prompt},
+        ]
+        result: SynthesisSummary = await llm_service.structured(
+            messages, SynthesisSummary, tier="synthesize"
+        )
+        return result.overall_summary
 
     def _format_output(self, final_state: AIAnalysisState) -> Dict[str, Any]:
         """
