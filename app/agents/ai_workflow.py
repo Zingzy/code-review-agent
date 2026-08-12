@@ -19,7 +19,7 @@ from app.agents.pipeline_models import (
     VerifiedIssue,
 )
 from app.agents.tools.ai_tools import analyze_code_with_ai
-from app.agents.tools.workspace_tools import ToolContext
+from app.agents.tools.workspace_tools import build_tool_context
 from app.config.settings import get_settings
 from app.models.database import IssueSeverity, IssueType
 from app.services.llm_service import AIAnalysisIssue, LLMService
@@ -283,7 +283,7 @@ class AIWorkflow:
             max_rounds = get_settings().agent.max_tool_rounds
             model = llm_service.config.model_for("judgment")
             messages = await llm_service._investigate(
-                messages, model, ToolContext(workspace=workspace), max_rounds
+                messages, model, build_tool_context(workspace), max_rounds
             )
             messages.append(
                 {
@@ -606,7 +606,7 @@ class AIWorkflow:
                     max_rounds = get_settings().agent.max_tool_rounds
                     model = llm_service.config.model_for("verify")
                     messages = await llm_service._investigate(
-                        messages, model, ToolContext(workspace=workspace), max_rounds
+                        messages, model, build_tool_context(workspace), max_rounds
                     )
                     messages.append(
                         {

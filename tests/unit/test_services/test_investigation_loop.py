@@ -9,6 +9,7 @@ import pytest
 import app.services.llm_service as llm_mod
 from app.agents.tools.workspace_tools import ToolContext
 from app.config.settings import LLMConfig
+from app.services.sandbox import LocalExecutor
 from app.services.llm_service import AIAnalysisResult, LLMService
 from app.services.workspace import Workspace
 
@@ -58,7 +59,7 @@ async def test_loop_executes_tools_then_finishes(monkeypatch, ws):
 
     messages = [{"role": "user", "content": "review this"}]
     transcript = await service._investigate(
-        messages, "openai/test-model", ToolContext(workspace=ws), max_rounds=6
+        messages, "openai/test-model", ToolContext(workspace=ws, executor=LocalExecutor()), max_rounds=6
     )
 
     roles = [m["role"] for m in transcript]
@@ -79,7 +80,7 @@ async def test_loop_respects_round_cap(monkeypatch, ws):
     await service._investigate(
         [{"role": "user", "content": "go"}],
         "openai/test-model",
-        ToolContext(workspace=ws),
+        ToolContext(workspace=ws, executor=LocalExecutor()),
         max_rounds=3,
     )
 

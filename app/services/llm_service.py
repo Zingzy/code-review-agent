@@ -16,6 +16,7 @@ from app.agents.lenses import LENSES
 from app.agents.tools.workspace_tools import (
     TOOL_DEFINITIONS,
     ToolContext,
+    build_tool_context,
     execute_tool,
 )
 from app.config.settings import get_settings
@@ -239,7 +240,7 @@ class LLMService:
             if workspace is not None:
                 max_rounds = get_settings().agent.max_tool_rounds
                 messages = await self._investigate(
-                    messages, model, ToolContext(workspace=workspace), max_rounds
+                    messages, model, build_tool_context(workspace), max_rounds
                 )
                 messages.append(
                     {

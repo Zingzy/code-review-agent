@@ -9,6 +9,7 @@ from app.agents.tools.workspace_tools import (
     grep,
     read_file,
 )
+from app.services.sandbox import LocalExecutor
 from app.services.workspace import Workspace
 
 
@@ -24,21 +25,21 @@ def ws(tmp_path):
 
 @pytest.fixture
 def ctx(ws):
-    return ToolContext(workspace=ws)
+    return ToolContext(workspace=ws, executor=LocalExecutor())
 
 
-def test_grep_finds_matches_with_lines(ws):
-    out = grep(ws, "handler")
+def test_grep_finds_matches_with_lines(ctx):
+    out = grep(ctx, "handler")
     assert "app.py" in out and "util.py" in out
     assert ":1:" in out  # file:line format
 
 
-def test_grep_no_matches_says_so(ws):
-    assert "no matches" in grep(ws, "zzz_not_there").lower()
+def test_grep_no_matches_says_so(ctx):
+    assert "no matches" in grep(ctx, "zzz_not_there").lower()
 
 
-def test_read_file_numbers_lines_and_slices(ws):
-    out = read_file(ws, "app.py", start_line=2, end_line=2)
+def test_read_file_numbers_lines_and_slices(ctx):
+    out = read_file(ctx, "app.py", start_line=2, end_line=2)
     assert "2" in out and "return 42" in out and "def handler" not in out
 
 
@@ -48,8 +49,8 @@ async def test_read_base_reads_old_version(ctx):
     assert "return 41" in out
 
 
-def test_path_escape_is_blocked(ws):
-    out = read_file(ws, "../../../etc/passwd")
+def test_path_escape_is_blocked(ctx):
+    out = read_file(ctx, "../../../etc/passwd")
     assert "invalid path" in out.lower()
 
 
