@@ -614,7 +614,7 @@ def analyze_pr_task(
 
         except Exception as e:
             error_msg = f"Analysis engine failed: {str(e)}"
-            logger.error(f"LangGraph analysis failed: {e}", exc_info=True)
+            logger.opt(exception=True).error("LangGraph analysis failed: {}", e)
 
             # Mark task as failed with proper error message
             run_async_in_celery(
@@ -692,7 +692,7 @@ def analyze_pr_task(
     except Exception as exc:
         # Handle unexpected exceptions
         error_msg = f"Unexpected error during analysis: {str(exc)}"
-        logger.error(error_msg, exc_info=True)
+        logger.opt(exception=True).error("{}", error_msg)
 
         run_async_in_celery(
             update_task_status(task_uuid, TaskStatus.FAILED, 0.0, error_msg)

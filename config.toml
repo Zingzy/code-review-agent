@@ -55,7 +55,7 @@ profile_sample_files = 15
 # LiteLLM model strings: "<provider>/<model>". Keys come from .env only.
 model = "anthropic/claude-sonnet-5"
 fallback_models = []
-request_timeout = 120
+request_timeout = 600  # large structured calls on big diffs run long
 max_retries = 2
 max_output_tokens = 16000
 
