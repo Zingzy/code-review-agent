@@ -318,6 +318,9 @@ class LLMService:
                 max_retries=self.config.max_retries,
                 timeout=self.config.request_timeout,
                 max_tokens=self.config.max_output_tokens,
+                # transient provider faults (disconnects, overloaded) retry
+                # with backoff instead of failing the review
+                num_retries=self.config.max_retries,
                 fallbacks=self.config.fallback_models or None,
                 api_base=self.config.api_base,
             )
@@ -344,6 +347,7 @@ class LLMService:
                 messages=messages,
                 tools=TOOL_DEFINITIONS,
                 timeout=self.config.request_timeout,
+                num_retries=self.config.max_retries,
             )
             message = response.choices[0].message
             tool_calls = getattr(message, "tool_calls", None)
