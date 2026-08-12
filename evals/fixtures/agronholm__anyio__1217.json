@@ -1,0 +1,78 @@
+{
+  "head_sha": "cc0dae6c5d5f7314236940398c0c6211952b0349",
+  "human_comments": [
+    {
+      "author": "tapetersen",
+      "body": "I don't really oppose merging the fix as it does help alleviate some real problems. It does bug me that it essentially masks both an issue on the user's side as well as what is essentially a bug on ours, that non-anyio tasks that enter a `CancelSope` don't de-register when done as done with the `task_done` callback we add in `TaskGroup._spawn`.\r\n\r\nI did some experimentation and an alternative is to check if it's a freestanding task in `CancelScope.__enter__()` which I think is possible by checki",
+      "line": null,
+      "path": null
+    },
+    {
+      "author": "tapetersen",
+      "body": "I understand that and agree that it alleviates problems for real users but I'm arguing the only reason we need the skip is due to a real bug in that we don't remove Tasks that `__enter__` a `CancelScope` from their task-list when the task finishes. \r\n\r\nThe only reason it normally terminates is exactly because tasks de-register themselves when they finish which they do as we add that callback in `_spawn`.\r\n\r\nAs that assumption seems to be relied upon I did think it would be better to fix that ins",
+      "line": null,
+      "path": null
+    },
+    {
+      "author": "tapetersen",
+      "body": "This is reasonable as an optimization to just skip looping if we're already done in either case we want to ensure tasks de-register in some other way.",
+      "line": null,
+      "path": null
+    },
+    {
+      "author": "tapetersen",
+      "body": "```suggestion\r\n\r\nif (self._host_task and self._host_task.done()):\r\n    self._tasks.remove(self._host_task)\r\n\r\ncurrent = current_task()\r\nfor task in self._tasks:\r\n            # Always skip tasks that are already done (see issue #1111)\r\n            if task.done():\r\n```\r\n\r\n~~This would fix this case potentially cheaper.~~ ~~Never mind it breaks a whole lot of other things~~\r\nOk with a None check it works fine.",
+      "line": 596,
+      "path": "src/anyio/_backends/_asyncio.py"
+    },
+    {
+      "author": "tapetersen",
+      "body": "I'm mainly wondering if this shouldn't remove the task from `self._tasks` as well?\n\nAfter digging through this a bit more I understand it as this *only* happens if it's a *non*-anyio task that entered the `CancelScope` and then abandons it. Because otherwise the `task_done` callback [here](https://github.com/agronholm/anyio/pull/1217/changes#diff-202c3fc4551e5a287df488a9bd96a25dcc1405ec135d5c7aceb6ef4c02755341L841) would have removed it from the scope.\n\nSo an alternative here would be to check i",
+      "line": 598,
+      "path": "src/anyio/_backends/_asyncio.py"
+    },
+    {
+      "author": "tapetersen",
+      "body": "It wouldn't solve the problem of it being orphaned and therefore probably never closed by *this* task no.\r\n\r\nBut as far as I can see it would solve *this* problem of us spinning trying to schedule cancellations for a task that has already finished. If it's still running it should get a cancel delivered and if it's done it doesn't need to so if we remove it early that works (and is the reason this is only a problem with freestanding tasks).",
+      "line": 598,
+      "path": "src/anyio/_backends/_asyncio.py"
+    },
+    {
+      "author": "tapetersen",
+      "body": "My thoughts go to fixing the issue the task remains in the group at all. As in registering a `done_callback` on the task entering the `CancelScope` in the first place. It's really only the host tasks that has this issue.",
+      "line": 598,
+      "path": "src/anyio/_backends/_asyncio.py"
+    },
+    {
+      "author": "tapetersen",
+      "body": "I tested it and it still catches the error and the fix still resolves it.",
+      "line": 392,
+      "path": "tests/test_taskgroups.py"
+    },
+    {
+      "author": "tapetersen",
+      "body": "This doesn't have anything to do with TaskGroups specifically from what I understand\n\n```suggestion\n    When a CancelScope is entered but never exited (e.g. it is abandoned because\n    the task owning it finishes without unwinding it), it's left\n    with the now-finished host task still in its set of contained tasks.\n    Cancelling such a scope used to make ``_deliver_cancellation`` treat that\n    finished task as still cancellable and reschedule itself via ``call_soon``\n    forever, pinning the",
+      "line": 392,
+      "path": "tests/test_taskgroups.py"
+    },
+    {
+      "author": "tapetersen",
+      "body": "After digging deeper these asserts would actually trigger if the real bug was fixed which makes me even more sceptical.",
+      "line": 395,
+      "path": "tests/test_taskgroups.py"
+    },
+    {
+      "author": "tapetersen",
+      "body": "I would tend to skip these kind of extra checks if they rely on internals and the main test catches the regression by itself",
+      "line": 395,
+      "path": "tests/test_taskgroups.py"
+    }
+  ],
+  "patches": {
+    "docs/versionhistory.rst": "@@ -34,6 +34,9 @@ This library adheres to `Semantic Versioning 2.0 <http://semver.org/>`_.\n   reserved for the woken waiter right away, so the non-blocking acquire correctly\n   raises ``WouldBlock``\n   (`#1170 <https://github.com/agronholm/anyio/issues/1170>`_; PR by @gaoflow)\n+- Fixed unnecessary CPU spin when delivering cancellation from ``CancelScope`` on\n+  asyncio under certain conditions, including improper cancel scope nesting\n+  (`#1111 <https://github.com/agronholm/anyio/issues/1111>`_)\n \n **4.14.1**\n ",
+    "src/anyio/_backends/_asyncio.py": "@@ -592,6 +592,10 @@ def _deliver_cancellation(self, origin: CancelScope) -> bool:\n         should_retry = False\n         current = current_task()\n         for task in self._tasks:\n+            # Always skip tasks that are already done (see issue #1111)\n+            if task.done():\n+                continue\n+\n             should_retry = True\n             if task._must_cancel:  # type: ignore[attr-defined]\n                 continue",
+    "tests/test_taskgroups.py": "@@ -15,6 +15,7 @@\n \n import pytest\n from pytest import FixtureRequest, MonkeyPatch\n+from pytest_mock import MockerFixture\n \n import anyio\n from anyio import (\n@@ -360,6 +361,41 @@ async def middle_task() -> None:\n     assert len(outer_cancel_spy.call_args_list) < 10\n \n \n+@pytest.mark.parametrize(\"anyio_backend\", asyncio_params)\n+async def test_no_spin_on_done_task_in_cancel_scope(mocker: MockerFixture) -> None:\n+    \"\"\"Regression test for #1111.\n+\n+    When a task group is entered but never exited (e.g. it is abandoned because\n+    the task owning it finishes without unwinding it), its cancel scope is left\n+    with the now-finished host task still in its set of contained tasks.\n+    Cancelling such a scope used to make ``_deliver_cancellation`` treat that\n+    finished task as still cancellable and reschedule itself via ``call_soon``\n+    forever, pinning the event loop at 100% CPU.\n+    \"\"\"\n+    from anyio._backends import _asyncio\n+\n+    # To allow the mocker to override a @final class\n+    class EditableCancelScope(_asyncio.CancelScope):\n+        pass\n+\n+    async def owner() -> EditableCancelScope:\n+        return cast(EditableCancelScope, EditableCancelScope().__enter__())\n+\n+    scope = await asyncio.create_task(owner())\n+    spy = mocker.spy(scope, \"_deliver_cancellation\")\n+    scope.cancel()\n+\n+    # Give any rescheduled _deliver_cancellation callbacks the chance to fire.\n+    # With the bug present this reschedules forever (the test timeout would\n+    # trip); the fix leaves no pending cancellation callback since the only\n+    # remaining task is done.\n+    for _ in range(5):\n+        await checkpoint()\n+\n+    assert scope._cancel_handle is None\n+    spy.assert_called_once()\n+\n+\n @pytest.mark.parametrize(\"return_handle\", [False, True])\n async def test_start_exception_delivery(return_handle: bool) -> None:\n     def task_fn(*, task_status: TaskStatus[str] = TASK_STATUS_IGNORED) -> None:"
+  },
+  "pr_number": 1217,
+  "repo_url": "https://github.com/agronholm/anyio"
+}

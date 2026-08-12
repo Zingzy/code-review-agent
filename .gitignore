@@ -217,3 +217,5 @@ __marimo__/
 
 .vscode/plans
 .github/copilot-instructions.md
+# Eval harness raw outputs (reports are promoted to evals/baselines/ when kept)
+evals/out/

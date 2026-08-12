@@ -1,0 +1,48 @@
+{
+  "head_sha": "ea687a19a86d8d0fcbc16c0737c41512efc80e87",
+  "human_comments": [
+    {
+      "author": "sethmlarson",
+      "body": "One comment, otherwise LGTM. Thanks Illia!",
+      "line": null,
+      "path": null
+    },
+    {
+      "author": "pquentin",
+      "body": "```suggestion\nFixed a bug where ``HTTPResponse.read(amt=None)`` was ignoring decompressed data\n```",
+      "line": 1,
+      "path": "changelog/3636.bugfix.rst"
+    },
+    {
+      "author": "pquentin",
+      "body": "From the changelog alone, I don't understand whether \"Also prevented ...\" is a separate problem (a bad thing) or a separate fix (a good thing).\n\nAlso, if it's really separate, should it be a different PR?",
+      "line": 4,
+      "path": "changelog/3636.bugfix.rst"
+    },
+    {
+      "author": "pquentin",
+      "body": "Note: at this point, the uncached read hasn't occurred yet, so the variable name is misleading. But I don't have a better name to offer.",
+      "line": 1093,
+      "path": "src/urllib3/response.py"
+    },
+    {
+      "author": "pquentin",
+      "body": "Why isn't this closer to the `_raw_read()` call? Because if there's already data to decode, we still want that set?",
+      "line": 1178,
+      "path": "src/urllib3/response.py"
+    },
+    {
+      "author": "sethmlarson",
+      "body": "Is there a way we can trigger this behavior without manipulating private APIs? Such as reading a single byte that expands into multiple? I'm thinking using `.compress(b\"x\" * 1000)` and then calling `.read(1)`, won't that buffer?",
+      "line": 915,
+      "path": "test/test_response.py"
+    }
+  ],
+  "patches": {
+    "changelog/3636.bugfix.rst": "@@ -0,0 +1,2 @@\n+Fixed a bug where ``HTTPResponse.read(amt=None)`` was ignoring decompressed data\n+buffered from previous partial reads.\n\\ No newline at end of file",
+    "src/urllib3/response.py": "@@ -1114,6 +1114,12 @@ def read(\n \n         if amt is None:\n             data = self._decode(data, decode_content, flush_decoder)\n+            # It's possible that there is buffered decoded data after a\n+            # partial read.\n+            if decode_content and len(self._decoded_buffer) > 0:\n+                self._decoded_buffer.put(data)\n+                data = self._decoded_buffer.get_all()\n+\n             if cache_content:\n                 self._body = data\n         else:",
+    "test/test_response.py": "@@ -898,6 +898,35 @@ def test_read_multi_decoding_too_many_links(self) -> None:\n                 headers={\"content-encoding\": \"gzip, deflate, br, zstd, gzip, deflate\"},\n             )\n \n+    def test_full_read_after_partial_read_with_buffered_decoded_data(self) -> None:\n+        data = zlib.compress(b\"foobarbaz\")\n+        fp = BytesIO(data)\n+        r = HTTPResponse(\n+            fp, headers={\"content-encoding\": \"deflate\"}, preload_content=False\n+        )\n+        assert r.read(3) == b\"foo\"\n+        # Force putting some decoded data in the buffer as the buffer\n+        # is normally empty unless decoder has issues like not\n+        # respecting `max_length` https://github.com/google/brotli/issues/1396\n+        middle_part = r._decode(\n+            r._raw_read(), decode_content=True, flush_decoder=False, max_length=3\n+        )\n+        assert middle_part == b\"bar\"\n+        r._decoded_buffer.put(middle_part)\n+        # Here we expect data from `_decoded_buffer` to be joined with\n+        # the remaining part.\n+        assert r.read() == b\"barbaz\"\n+\n+    def test_full_read_after_partial_read_without_buffered_decoded_data(self) -> None:\n+        data = zlib.compress(b\"foobarbaz\")\n+        fp = BytesIO(data)\n+        r = HTTPResponse(\n+            fp, headers={\"content-encoding\": \"deflate\"}, preload_content=False\n+        )\n+        assert r.read(3) == b\"foo\"\n+        assert len(r._decoded_buffer) == 0\n+        assert r.read() == b\"barbaz\"\n+\n     def test_body_blob(self) -> None:\n         resp = HTTPResponse(b\"foo\")\n         assert resp.data == b\"foo\""
+  },
+  "pr_number": 4960,
+  "repo_url": "https://github.com/urllib3/urllib3"
+}

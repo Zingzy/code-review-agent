@@ -1,0 +1,36 @@
+{
+  "head_sha": "75ec3e380192de92fbc156dfc1c0fb64dd64c9c7",
+  "human_comments": [
+    {
+      "author": "agronholm",
+      "body": "Is there something asyncio-specific in the test, or why did you limit it to asyncio?",
+      "line": 1451,
+      "path": "tests/test_sockets.py"
+    },
+    {
+      "author": "agronholm",
+      "body": "We want to make sure Trio never develops the same issue, so if the test code doesn't require either backend, then the tests should also be run against all backends.",
+      "line": 1451,
+      "path": "tests/test_sockets.py"
+    },
+    {
+      "author": "agronholm",
+      "body": "Right, of course. I somehow missed that.",
+      "line": 1479,
+      "path": "tests/test_sockets.py"
+    },
+    {
+      "author": "agronholm",
+      "body": "Why not just use a `CancelScope` in the test code? I don't see what the task group adds here, as you're not doing anything concurrently.",
+      "line": 1479,
+      "path": "tests/test_sockets.py"
+    }
+  ],
+  "patches": {
+    "docs/versionhistory.rst": "@@ -45,6 +45,9 @@ This library adheres to `Semantic Versioning 2.0 <http://semver.org/>`_.\n   ``Path(\".txt\")``) instead of raising ``ValueError`` when given an empty stem on a\n   path with a non-empty suffix, unlike :meth:`pathlib.PurePath.with_stem`\n   (`#1200 <https://github.com/agronholm/anyio/pull/1200>`_; PR by @Sanjays2402)\n+- Fixed ``UNIXSocketStream.aclose()`` raising ``asyncio.InvalidStateError`` when a\n+  concurrent receive or send operation had just been cancelled on the asyncio backend\n+  (`#1267 <https://github.com/agronholm/anyio/issues/1267>`_; PR by @alloutflo)\n \n **4.14.2**\n ",
+    "src/anyio/_backends/_asyncio.py": "@@ -1444,9 +1444,9 @@ async def aclose(self) -> None:\n             if self.__raw_socket.fileno() != -1:\n                 self.__raw_socket.close()\n \n-            if self._receive_future:\n+            if self._receive_future and not self._receive_future.done():\n                 self._receive_future.set_result(None)\n-            if self._send_future:\n+            if self._send_future and not self._send_future.done():\n                 self._send_future.set_result(None)\n \n ",
+    "tests/test_sockets.py": "@@ -58,6 +58,7 @@\n     getnameinfo,\n     move_on_after,\n     notify_closing,\n+    sleep_forever,\n     wait_all_tasks_blocked,\n     wait_readable,\n     wait_socket_readable,\n@@ -1447,6 +1448,39 @@ async def interrupt() -> None:\n                 with pytest.raises(ClosedResourceError):\n                     await stream.receive()\n \n+    @pytest.mark.parametrize(\"operation\", [\"receive\", \"send\"])\n+    async def test_close_after_cancelled_io(\n+        self, socket_path: Path, operation: Literal[\"receive\", \"send\"]\n+    ) -> None:\n+        async def handler(stream: SocketStream) -> None:\n+            async def operate() -> None:\n+                # Closing may wake the operation before cancellation reaches it.\n+                with suppress(ClosedResourceError):\n+                    if operation == \"receive\":\n+                        await stream.receive()\n+                    else:\n+                        while True:\n+                            await stream.send(b\"\\0\" * 4096)\n+\n+            async with create_task_group() as tg:\n+                tg.start_soon(operate)\n+                try:\n+                    await sleep_forever()\n+                finally:\n+                    await stream.aclose()\n+\n+        client = None\n+        try:\n+            async with await create_unix_listener(socket_path) as listener:\n+                async with create_task_group() as tg:\n+                    tg.start_soon(listener.serve, handler)\n+                    client = await connect_unix(socket_path)\n+                    await wait_all_tasks_blocked()\n+                    tg.cancel_scope.cancel()\n+        finally:\n+            if client is not None:\n+                await client.aclose()\n+\n     async def test_receive_after_close(\n         self, server_sock: socket.socket, socket_path: Path\n     ) -> None:"
+  },
+  "pr_number": 1269,
+  "repo_url": "https://github.com/agronholm/anyio"
+}

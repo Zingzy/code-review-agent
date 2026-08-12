@@ -1,0 +1,68 @@
+{
+  "head_sha": "d54fd888d0cc774ddd8a91a1a1b12842cd72da58",
+  "human_comments": [
+    {
+      "author": "hynek",
+      "body": "> I'm up for it if can find where it is defined. I need to add something similar for my project as well\r\n\r\nping @Tinche 😇",
+      "line": null,
+      "path": null
+    },
+    {
+      "author": "hynek",
+      "body": "huh I think there was an effort/issue about that before?? I'm at a conference rn but shouldn't be too hard to find. There's been a bunch of pro/cons but I guess the main q is if we can trick Ivan and Nikita to contribute here too since they seem to be the most active ones. ;)\r\n\r\nhttps://github.com/python/mypy/commits/ef03ccd9b31bfbf0c193d6f2ea4b0e33ece8be89/mypy/plugins/attrs.py",
+      "line": null,
+      "path": null
+    },
+    {
+      "author": "hynek",
+      "body": "nice thanks!\n\nfor the next time: please link the news fragment to the PR, not the issue. I'll fix it myself this time, no worries.",
+      "line": null,
+      "path": null
+    },
+    {
+      "author": "hynek",
+      "body": "so, who's volunteering to go over to mypy and add it to their plugin? ;)",
+      "line": null,
+      "path": null
+    },
+    {
+      "author": "hynek",
+      "body": "```suggestion\n\nOr as a decorator\n```",
+      "line": 388,
+      "path": "docs/init.md"
+    },
+    {
+      "author": "hynek",
+      "body": "```suggestion\n...     factor: ClassVar[int] = 5  # ClassVars are ignored by attrs\n```\n\nthis is cleaner since it allows you to still have type annotations.",
+      "line": 391,
+      "path": "docs/init.md"
+    },
+    {
+      "author": "hynek",
+      "body": "```suggestion\n        Decorator that appends *meth* to the list of converters.\n```\n\nlet's encode clearly that the decorated one goes to the end",
+      "line": 2845,
+      "path": "src/attr/_make.py"
+    },
+    {
+      "author": "hynek",
+      "body": "```suggestion\n        .. versionadded:: 26.2.0\n```",
+      "line": 2849,
+      "path": "src/attr/_make.py"
+    },
+    {
+      "author": "hynek",
+      "body": "```suggestion\n            self._converter = pipe(self._converter, decorated_converter)\n\n```",
+      "line": 2859,
+      "path": "src/attr/_make.py"
+    }
+  ],
+  "patches": {
+    "changelog.d/240.change.md": "@@ -0,0 +1 @@\n+Converters can now be provided as a decorator to the field.",
+    "docs/init.md": "@@ -385,6 +385,21 @@ C(x=410)\n ```\n \n \n+Or as a decorator\n+```{doctest}\n+>>> from typing import ClassVar\n+>>> @define\n+... class C:\n+...     factor: ClassVar[int] = 5  # ClassVars are ignored by attrs\n+...     x: int = field(metadata={\"offset\": 200})\n+...     @x.converter\n+...     def _convert_x(self, attribute, value):\n+...         return int(value) * self.factor + attribute.metadata[\"offset\"]\n+>>> C(\"42\")\n+C(x=410)\n+```\n+\n+\n ## Hooking Yourself Into Initialization\n \n Generally speaking, the moment you realize the need of finer control – than what *attrs* offers – over how a class is instantiated, it's usually best to use a {obj}`classmethod` factory or to apply the [builder pattern](https://en.wikipedia.org/wiki/Builder_pattern).",
+    "src/attr/_make.py": "@@ -2581,7 +2581,7 @@ def from_counting_attr(\n             False,\n             ca.metadata,\n             type,\n-            ca.converter,\n+            ca._converter,\n             kw_only if ca.kw_only is None else ca.kw_only,\n             ca.eq,\n             ca.eq_key,\n@@ -2703,10 +2703,10 @@ class _CountingAttr:\n     \"\"\"\n \n     __slots__ = (\n+        \"_converter\",\n         \"_default\",\n         \"_validator\",\n         \"alias\",\n-        \"converter\",\n         \"counter\",\n         \"eq\",\n         \"eq_key\",\n@@ -2794,7 +2794,7 @@ def __init__(\n         self.counter = _CountingAttr.cls_counter\n         self._default = default\n         self._validator = validator\n-        self.converter = converter\n+        self._converter = converter\n         self.repr = repr\n         self.eq = eq\n         self.eq_key = eq_key\n@@ -2840,6 +2840,26 @@ def default(self, meth):\n \n         return meth\n \n+    def converter(self, meth):\n+        \"\"\"\n+        Decorator that appends *meth* to the list of converters.\n+\n+        Returns *meth* unchanged.\n+\n+        .. versionadded:: 26.2.0\n+        \"\"\"\n+        decorated_converter = Converter(\n+            lambda value, _self, field: meth(_self, field, value),\n+            takes_self=True,\n+            takes_field=True,\n+        )\n+        if self._converter is None:\n+            self._converter = decorated_converter\n+        else:\n+            self._converter = pipe(self._converter, decorated_converter)\n+\n+        return meth\n+\n \n _CountingAttr = _add_eq(_add_repr(_CountingAttr))\n ",
+    "tests/test_make.py": "@@ -136,6 +136,43 @@ def v2(self, _, __):\n \n         assert _AndValidator((v, v2)) == a._validator\n \n+    def test_converter_decorator_single(self):\n+        \"\"\"\n+        If _CountingAttr.converter is used as a decorator and there is no\n+        decorator set, the decorated method is used as the converter.\n+        \"\"\"\n+        a = attr.ib()\n+\n+        @a.converter\n+        def v(self, value, field):\n+            pass\n+\n+        assert isinstance(a._converter, attr.Converter)\n+        assert a._converter.takes_self\n+        assert a._converter.takes_field\n+\n+    @pytest.mark.parametrize(\n+        \"wrap\", [lambda v: v, lambda v: [v], attr.converters.pipe]\n+    )\n+    def test_converter_decorator(self, wrap):\n+        \"\"\"\n+        If _CountingAttr.converter is used as a decorator and there is already\n+        a decorator set, the decorators are composed using `pipe`.\n+        \"\"\"\n+\n+        def v(_):\n+            pass\n+\n+        a = attr.ib(converter=wrap(v))\n+\n+        @a.converter\n+        def v2(self, value, field):\n+            pass\n+\n+        assert isinstance(a._converter, attr.Converter)\n+        assert a._converter.takes_self\n+        assert a._converter.takes_field\n+\n     def test_default_decorator_already_set(self):\n         \"\"\"\n         Raise DefaultAlreadySetError if the decorator is used after a default\n@@ -1720,6 +1757,23 @@ class C:\n \n         assert 84 == C(2).x\n \n+    def test_converter_decorated(self):\n+        \"\"\"\n+        Same as Converter with both `takes_field` and `takes_self`\n+        \"\"\"\n+\n+        @attr.define\n+        class C:\n+            factor: int = 5\n+            x: int = attr.field(default=0, metadata={\"offset\": 200})\n+\n+            @x.converter\n+            def _convert_x(self, field, value):\n+                assert isinstance(field, attr.Attribute)\n+                return int(value) * self.factor + field.metadata[\"offset\"]\n+\n+        assert 410 == C(x=\"42\").x\n+\n     @given(integers(), booleans())\n     def test_convert_property(self, val, init):\n         \"\"\"",
+    "tests/test_mypy.yml": "@@ -712,6 +712,18 @@\n     C(42)\n     C(43)\n \n+- case: testAttrsConverterDecorator\n+  main: |\n+    import attr\n+    @attr.s\n+    class C:\n+        x = attr.ib()\n+        @x.converter\n+        def convert(self, attribute, value):\n+            return value + 1\n+\n+    C(42)\n+\n - case: testAttrsLocalVariablesInClassMethod\n   main: |\n     import attr"
+  },
+  "pr_number": 1541,
+  "repo_url": "https://github.com/python-attrs/attrs"
+}
