@@ -222,7 +222,9 @@ class AIWorkflow:
             f"{digest}\n\n"
             "Describe the PR's intent, summarize the change-set, note per "
             "file what changed and why it matters, and call out risk areas "
-            "and cross-file concerns."
+            "and cross-file concerns. Be terse: at most two sentences per "
+            "file note, at most eight risk areas — the brief must stay far "
+            "smaller than the diff it describes."
         )
         messages = [
             {

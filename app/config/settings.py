@@ -106,6 +106,9 @@ class LLMConfig(BaseModel):
     tiers: Dict[str, str] = {}
     request_timeout: int = 120
     max_retries: int = 2
+    # Structured outputs (briefs, finding batches) are large; a low provider
+    # default truncates mid-JSON and the whole call fails validation.
+    max_output_tokens: int = 16000
     api_base: Optional[str] = None
 
     def model_for(self, tier: str) -> str:

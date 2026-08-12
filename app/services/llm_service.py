@@ -287,6 +287,7 @@ class LLMService:
                 messages=messages,
                 max_retries=self.config.max_retries,
                 timeout=self.config.request_timeout,
+                max_tokens=self.config.max_output_tokens,
                 fallbacks=self.config.fallback_models or None,
                 api_base=self.config.api_base,
             )

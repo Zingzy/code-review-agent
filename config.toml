@@ -57,6 +57,7 @@ model = "anthropic/claude-sonnet-5"
 fallback_models = []
 request_timeout = 120
 max_retries = 2
+max_output_tokens = 16000
 
 [llm.tiers]
 # Optional per-stage overrides, e.g.:
