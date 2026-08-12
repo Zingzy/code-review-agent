@@ -266,9 +266,17 @@ class TestGitHubService:
         issue_comment.user = Mock()
         issue_comment.user.login = "humanreviewer"
 
+        review_with_body = Mock()
+        review_with_body.body = "Summary: two findings folded here."
+        review_with_body.user = Mock()
+        review_with_body.user.login = "pastreviewer"
+        review_without_body = Mock()
+        review_without_body.body = ""
+
         mock_pr = Mock()
         mock_pr.get_review_comments.return_value = [review_comment]
         mock_pr.get_issue_comments.return_value = [issue_comment]
+        mock_pr.get_reviews.return_value = [review_with_body, review_without_body]
 
         with patch.object(service, "get_pull_request", return_value=mock_pr):
             comments = service.get_existing_review_comments(
@@ -288,6 +296,12 @@ class TestGitHubService:
                 "body": "Overall looks good, one concern inline.",
                 "author": "humanreviewer",
             },
+            {
+                "path": None,
+                "line": None,
+                "body": "Summary: two findings folded here.",
+                "author": "pastreviewer",
+            },
         ]
 
     def test_get_existing_review_comments_line_falls_back_to_original(self):
@@ -305,6 +319,7 @@ class TestGitHubService:
         mock_pr = Mock()
         mock_pr.get_review_comments.return_value = [review_comment]
         mock_pr.get_issue_comments.return_value = []
+        mock_pr.get_reviews.return_value = []
 
         with patch.object(service, "get_pull_request", return_value=mock_pr):
             comments = service.get_existing_review_comments(
@@ -325,6 +340,7 @@ class TestGitHubService:
         mock_pr = Mock()
         mock_pr.get_review_comments.return_value = []
         mock_pr.get_issue_comments.return_value = [issue_comment]
+        mock_pr.get_reviews.return_value = []
 
         with patch.object(service, "get_pull_request", return_value=mock_pr):
             comments = service.get_existing_review_comments(
@@ -347,6 +363,7 @@ class TestGitHubService:
         mock_pr = Mock()
         mock_pr.get_review_comments.return_value = [review_comment]
         mock_pr.get_issue_comments.return_value = []
+        mock_pr.get_reviews.return_value = []
 
         with patch.object(service, "get_pull_request", return_value=mock_pr):
             comments = service.get_existing_review_comments(

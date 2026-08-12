@@ -387,6 +387,19 @@ class GitHubService:
                         "author": comment.user.login if comment.user else "",
                     }
                 )
+            # Standalone review bodies (create_review summaries) are neither
+            # review comments nor issue comments — without them, findings
+            # folded into a past summary would repost on re-runs.
+            for review in pull_request.get_reviews():
+                if review.body:
+                    comments.append(
+                        {
+                            "path": None,
+                            "line": None,
+                            "body": review.body[: self.COMMENT_BODY_CAP],
+                            "author": review.user.login if review.user else "",
+                        }
+                    )
 
             logger.info(
                 f"Fetched {len(comments)} existing comment(s) on PR #{pr_number}"
