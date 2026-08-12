@@ -59,3 +59,39 @@ async def test_analyze_code_uses_tier_model():
     await service.analyze_code("a.py", "print(1)", "comprehensive", tier="review")
 
     assert mock_create.call_args.kwargs["model"] == "anthropic/tier-model"
+
+
+@pytest.mark.asyncio
+async def test_structured_passes_shared_call_kwargs():
+    mock_create = AsyncMock(return_value=AIAnalysisResult(issues=[issue()]))
+    config = LLMConfig(
+        model="openai/test-model",
+        tiers={"profile": "openai/profile-model"},
+        fallback_models=["openai/backup"],
+        request_timeout=42,
+        max_retries=5,
+    )
+    service = make_service(mock_create, config=config)
+    messages = [{"role": "user", "content": "summarize"}]
+
+    result = await service.structured(messages, AIAnalysisResult, tier="profile")
+
+    assert result == AIAnalysisResult(issues=[issue()])
+    kwargs = mock_create.call_args.kwargs
+    assert kwargs["model"] == "openai/profile-model"
+    assert kwargs["response_model"] is AIAnalysisResult
+    assert kwargs["messages"] == messages
+    assert kwargs["max_retries"] == 5
+    assert kwargs["timeout"] == 42
+    assert kwargs["fallbacks"] == ["openai/backup"]
+
+
+@pytest.mark.asyncio
+async def test_structured_wraps_provider_failure():
+    mock_create = AsyncMock(side_effect=RuntimeError("rate limited"))
+    service = make_service(mock_create)
+
+    with pytest.raises(LLMAnalysisError):
+        await service.structured(
+            [{"role": "user", "content": "x"}], AIAnalysisResult
+        )

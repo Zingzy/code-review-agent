@@ -135,15 +135,11 @@ class LLMService:
                         "content": "Investigation complete. Now produce your final findings as the structured result.",
                     }
                 )
-            response: AIAnalysisResult = await self.client.chat.completions.create(
-                model=model,
-                response_model=AIAnalysisResult,
-                messages=messages,
-                max_retries=self.config.max_retries,
-                timeout=self.config.request_timeout,
-                fallbacks=self.config.fallback_models or None,
-                api_base=self.config.api_base,
+            response: AIAnalysisResult = await self.structured(
+                messages, AIAnalysisResult, tier=tier
             )
+        except LLMAnalysisError:
+            raise
         except Exception as e:
             logger.error(f"LLM call failed for {file_path} via {model}: {e}")
             raise LLMAnalysisError(
@@ -156,6 +152,38 @@ class LLMService:
             f"LLM analysis for {file_path} found {len(validated_issues)} issues."
         )
         return validated_issues
+
+    async def structured(
+        self,
+        messages: List[Dict[str, Any]],
+        response_model: Any,
+        tier: str = "review",
+    ) -> Any:
+        """One structured-output call through the shared retry/fallback stack.
+
+        Every structured LLM call in the app goes through here so retries,
+        fallbacks, timeouts, and api_base come from one place.
+
+        Raises:
+            LLMAnalysisError: If the provider call fails.
+        """
+        model = self.config.model_for(tier)
+        try:
+            return await self.client.chat.completions.create(
+                model=model,
+                response_model=response_model,
+                messages=messages,
+                max_retries=self.config.max_retries,
+                timeout=self.config.request_timeout,
+                fallbacks=self.config.fallback_models or None,
+                api_base=self.config.api_base,
+            )
+        except Exception as e:
+            logger.error(f"LLM structured call failed via {model}: {e}")
+            raise LLMAnalysisError(
+                f"LLM structured call failed via {model}: {e}",
+                details={"model": model},
+            ) from e
 
     async def _investigate(
         self,
