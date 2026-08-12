@@ -7,7 +7,7 @@ import re
 import pickle
 import hashlib
 from datetime import datetime
-from typing import Dict, Optional, Tuple, Any
+from typing import Any, Dict, List, Optional, Tuple
 
 from github import Github, GithubException, Auth
 from github.PullRequest import PullRequest
@@ -27,6 +27,10 @@ class GitHubService:
     """
     Service for interacting with GitHub API to fetch PR data and analyze code changes.
     """
+
+    # Existing-comment bodies are context for the reviewer, not content to
+    # reproduce — cap them so one verbose bot comment can't flood a prompt.
+    COMMENT_BODY_CAP = 500
 
     def __init__(self, github_token: Optional[str] = None):
         """
@@ -336,6 +340,135 @@ class GitHubService:
         except Exception as e:
             raise GitHubAPIException(
                 f"Unexpected error fetching PR #{pr_number} from {repo_url}: {str(e)}",
+                details={"repo_url": repo_url, "pr_number": pr_number},
+            )
+
+    def get_existing_review_comments(
+        self, repo_url: str, pr_number: int
+    ) -> List[Dict[str, Any]]:
+        """
+        Get every comment already on a pull request, normalized to one shape.
+
+        Merges inline review comments (anchored to a file and line) with
+        PR-level issue comments (path/line of None). Bodies are capped at
+        `COMMENT_BODY_CAP` characters.
+
+        Args:
+            repo_url: GitHub repository URL
+            pr_number: Pull request number
+
+        Returns:
+            List of dicts with keys: path, line, body, author.
+        """
+        try:
+            pull_request = self.get_pull_request(repo_url, pr_number)
+
+            comments: List[Dict[str, Any]] = []
+            for comment in pull_request.get_review_comments():
+                line = (
+                    comment.line
+                    if comment.line is not None
+                    else comment.original_line
+                )
+                comments.append(
+                    {
+                        "path": comment.path,
+                        "line": line,
+                        "body": (comment.body or "")[: self.COMMENT_BODY_CAP],
+                        "author": comment.user.login if comment.user else "",
+                    }
+                )
+            for comment in pull_request.get_issue_comments():
+                comments.append(
+                    {
+                        "path": None,
+                        "line": None,
+                        "body": (comment.body or "")[: self.COMMENT_BODY_CAP],
+                        "author": comment.user.login if comment.user else "",
+                    }
+                )
+            # Standalone review bodies (create_review summaries) are neither
+            # review comments nor issue comments — without them, findings
+            # folded into a past summary would repost on re-runs.
+            for review in pull_request.get_reviews():
+                if review.body:
+                    comments.append(
+                        {
+                            "path": None,
+                            "line": None,
+                            "body": review.body[: self.COMMENT_BODY_CAP],
+                            "author": review.user.login if review.user else "",
+                        }
+                    )
+
+            logger.info(
+                f"Fetched {len(comments)} existing comment(s) on PR #{pr_number}"
+            )
+            return comments
+
+        except GithubException as e:
+            self._handle_github_exception(
+                e, f"fetching existing comments for PR #{pr_number} from {repo_url}"
+            )
+        except (InvalidRepositoryException, GitHubAPIException):
+            raise
+        except Exception as e:
+            raise GitHubAPIException(
+                f"Failed to get existing comments for PR #{pr_number}: {str(e)}",
+                details={"repo_url": repo_url, "pr_number": pr_number},
+            )
+
+    def post_review(
+        self,
+        repo_url: str,
+        pr_number: int,
+        summary_md: str,
+        inline_comments: List[Dict[str, Any]],
+    ) -> None:
+        """
+        Post one review on a pull request: a summary body plus inline
+        comments anchored to changed lines on the RIGHT (new) side.
+
+        Callers are responsible for only passing patch-valid positions
+        (see `app.services.comment_filter`); GitHub rejects the whole
+        review otherwise.
+
+        Args:
+            repo_url: GitHub repository URL
+            pr_number: Pull request number
+            summary_md: Markdown body for the review summary
+            inline_comments: Dicts with keys: path, line, body
+        """
+        try:
+            pull_request = self.get_pull_request(repo_url, pr_number)
+
+            review_comments = [
+                {
+                    "path": comment["path"],
+                    "line": comment["line"],
+                    "side": "RIGHT",
+                    "body": comment["body"],
+                }
+                for comment in inline_comments
+            ]
+            pull_request.create_review(
+                body=summary_md, event="COMMENT", comments=review_comments
+            )
+
+            logger.info(
+                f"Posted review on PR #{pr_number} with "
+                f"{len(review_comments)} inline comment(s)"
+            )
+
+        except GithubException as e:
+            self._handle_github_exception(
+                e, f"posting review on PR #{pr_number} to {repo_url}"
+            )
+        except (InvalidRepositoryException, GitHubAPIException):
+            raise
+        except Exception as e:
+            raise GitHubAPIException(
+                f"Failed to post review on PR #{pr_number}: {str(e)}",
                 details={"repo_url": repo_url, "pr_number": pr_number},
             )
 

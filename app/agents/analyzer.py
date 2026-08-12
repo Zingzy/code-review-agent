@@ -32,6 +32,7 @@ class LangGraphAnalyzer:
         files_data: List[Dict[str, Any]],
         workspace: Optional[Workspace] = None,
         repo_context: Optional[Dict[str, Any]] = None,
+        existing_comments: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """
         Analyze a pull request using, AI-driven workflow.
@@ -42,6 +43,8 @@ class LangGraphAnalyzer:
                 (each may carry retrieved kb_hits).
             workspace: Optional per-review checkout the model may investigate.
             repo_context: Optional KB convention profile for the repository.
+            existing_comments: Comments already on the PR (from humans and
+                other tools) so findings are judged against them.
 
         Returns:
             A dictionary containing the analysis results.
@@ -53,7 +56,11 @@ class LangGraphAnalyzer:
         try:
             # The workflow will handle file filtering internally
             results = await self.workflow.run(
-                pr_data, files_data, workspace=workspace, repo_context=repo_context
+                pr_data,
+                files_data,
+                workspace=workspace,
+                repo_context=repo_context,
+                existing_comments=existing_comments,
             )
 
             logger.info(

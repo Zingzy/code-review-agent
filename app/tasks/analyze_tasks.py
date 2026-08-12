@@ -11,6 +11,11 @@ from uuid import UUID
 import os
 
 from app.tasks.celery_app import celery
+from app.services.comment_filter import (
+    build_inline_comments,
+    build_summary_body,
+    filter_postable,
+)
 from app.services.github import GitHubService
 from app.services.kb.embeddings import embed_texts
 from app.services.kb.profile import generate_profile
@@ -248,9 +253,99 @@ async def prepare_kb_context(
     return profile
 
 
+def fetch_existing_comments(
+    github_service: GitHubService, repo_url: str, pr_number: int
+) -> List[Dict[str, Any]]:
+    """Best-effort fetch of comments already on the PR.
+
+    A failure here means reviewing without duplicate awareness — a warning,
+    never a failed review.
+    """
+    try:
+        return github_service.get_existing_review_comments(repo_url, pr_number)
+    except Exception as e:
+        logger.warning(
+            f"Could not fetch existing comments for PR #{pr_number}, "
+            f"reviewing without duplicate awareness: {e}"
+        )
+        return []
+
+
+def flatten_issues(analysis_results: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Flatten per-file analysis results into findings carrying file_path."""
+    return [
+        {**issue, "file_path": file_path}
+        for file_path, file_analysis in analysis_results.get("files", {}).items()
+        for issue in file_analysis.get("issues", [])
+    ]
+
+
+def maybe_post_review(
+    github_service: GitHubService,
+    repo_url: str,
+    pr_number: int,
+    analysis_results: Dict[str, Any],
+    files_for_analysis: List[Dict[str, Any]],
+    existing_comments: List[Dict[str, Any]],
+    post_comments: bool,
+) -> None:
+    """Post the verified findings back to the PR as one review, when
+    allowed.
+
+    Posting is opt-in twice over: the `[github] post_comments` config
+    switch AND the request's `post_comments` flag must both be true.
+    Findings pass the deterministic duplicate guard first; patch-invalid
+    positions fold into the summary body. When nothing new survives the
+    guard, no review is posted at all (re-running a review must add zero
+    comments). Fail-open: a posting failure is logged, never raised — the
+    analysis results are already saved.
+    """
+    settings = get_settings()
+    if not (settings.github.post_comments and post_comments):
+        logger.info(
+            "Review posting disabled (config switch and request flag must "
+            "both allow it); analysis results saved only."
+        )
+        return
+
+    try:
+        issues = flatten_issues(analysis_results)
+        postable, skipped = filter_postable(issues, existing_comments)
+        patches = {
+            f.get("filename"): f.get("patch") for f in files_for_analysis
+        }
+        inline, overflow = build_inline_comments(postable, patches)
+        if not inline and not overflow:
+            logger.info(
+                f"No new findings to post on PR #{pr_number} "
+                f"({len(skipped)} skipped by the duplicate guard); "
+                "not posting a review."
+            )
+            return
+        summary_md = build_summary_body(
+            analysis_results.get("summary", {}), overflow, len(inline)
+        )
+        github_service.post_review(repo_url, pr_number, summary_md, inline)
+        logger.info(
+            f"Posted review on PR #{pr_number}: {len(inline)} inline "
+            f"comment(s), {len(overflow)} folded into the summary, "
+            f"{len(skipped)} skipped."
+        )
+    except Exception as e:
+        logger.error(
+            f"Failed to post review comments on PR #{pr_number} "
+            f"(analysis results are saved regardless): {e}"
+        )
+
+
 @celery.task(bind=True)
 def analyze_pr_task(
-    self, task_id: str, repo_url: str, pr_number: int, github_token: str = None
+    self,
+    task_id: str,
+    repo_url: str,
+    pr_number: int,
+    github_token: str = None,
+    post_comments: bool = False,
 ):
     """
     Analyze a GitHub Pull Request asynchronously.
@@ -260,6 +355,8 @@ def analyze_pr_task(
         repo_url: GitHub repository URL
         pr_number: Pull request number
         github_token: Optional GitHub token for private repos
+        post_comments: Post findings back to the PR as a review (also
+            requires the [github] post_comments config switch)
 
     Returns:
         dict: Analysis results
@@ -339,6 +436,12 @@ def analyze_pr_task(
         )
 
         logger.info(f"Found {file_count} files to analyze")
+
+        # Comments already on the PR (humans and other tools) feed the
+        # duplicate-awareness layers; fetched best-effort.
+        existing_comments = fetch_existing_comments(
+            github_service, repo_url, pr_number
+        )
 
         if file_count == 0:
             run_async_in_celery(
@@ -490,6 +593,7 @@ def analyze_pr_task(
                     files_for_analysis,
                     workspace=workspace,
                     repo_context=repo_context,
+                    existing_comments=existing_comments,
                 )
             )
 
@@ -538,6 +642,18 @@ def analyze_pr_task(
         )
         run_async_in_celery(
             save_analysis_results(task_uuid, database_results, pr_metadata)
+        )
+
+        # Post the review back to the PR (opt-in, fail-open) — only after
+        # the analysis succeeded and its results are saved.
+        maybe_post_review(
+            github_service,
+            repo_url,
+            pr_number,
+            analysis_results,
+            files_for_analysis,
+            existing_comments,
+            post_comments,
         )
 
         # Mark task as completed

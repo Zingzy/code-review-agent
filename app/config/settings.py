@@ -63,6 +63,9 @@ class GitHubConfig(BaseModel):
     max_retries: int = 3
     max_files_per_pr: int = 50
     max_file_size_kb: int = 1024
+    # Master switch for posting review comments back to PRs; the analyze
+    # request must also opt in per-run.
+    post_comments: bool = False
 
 
 class WorkspaceConfig(BaseModel):
