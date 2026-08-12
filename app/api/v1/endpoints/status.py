@@ -37,6 +37,7 @@ def _convert_issues_to_details(issues_data: list, task_id: UUID) -> list[IssueDe
             description=issue_data.get("description", "No description"),
             suggestion=issue_data.get("suggestion", "No suggestion"),
             confidence=issue_data.get("confidence", 0.8),
+            is_question=issue_data.get("is_question", False),
         )
         issues.append(issue)
     return issues

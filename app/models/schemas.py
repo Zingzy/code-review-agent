@@ -81,10 +81,14 @@ class IssueDetail(BaseModel):
 
     type: IssueType
     severity: IssueSeverity = Field(default=IssueSeverity.LOW)
-    line: int = Field(..., gt=0, description="Line number of the issue")
+    # line 0 = PR-level finding (e.g. a design question), not tied to a line
+    line: int = Field(..., ge=0, description="Line number of the issue")
     description: str = Field(..., min_length=1)
     suggestion: str = Field(..., min_length=1)
     confidence: float = Field(default=0.8, ge=0.0, le=1.0)
+    is_question: bool = Field(
+        default=False, description="A question to the author, not a defect"
+    )
 
 
 class FileAnalysisResponse(BaseModel):

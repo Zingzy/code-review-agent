@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from datetime import datetime, timezone
@@ -93,10 +94,13 @@ def run_pr(
     if client is None:
         client = httpx.Client(base_url=api_base, timeout=30.0)
     try:
-        response = client.post(
-            "/api/v1/analyze-pr",
-            json={"repo_url": golden.repo_url, "pr_number": golden.pr_number},
-        )
+        payload = {"repo_url": golden.repo_url, "pr_number": golden.pr_number}
+        # External golden-set repos exhaust anonymous GitHub rate limits fast;
+        # pass a token through when the environment provides one.
+        github_token = os.environ.get("GITHUB_TOKEN")
+        if github_token:
+            payload["github_token"] = github_token
+        response = client.post("/api/v1/analyze-pr", json=payload)
         if response.status_code != 202:
             raise EvalRunError(
                 f"submission rejected with HTTP {response.status_code}: "

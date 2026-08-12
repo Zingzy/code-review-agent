@@ -209,14 +209,26 @@ class TestIssueDetail:
         assert issue.confidence == 0.8  # Default
 
     def test_invalid_line_number(self):
-        """Test invalid line numbers."""
+        """Negative line numbers are rejected; 0 means a PR-level finding."""
         with pytest.raises(ValidationError):
             IssueDetail(
                 type=IssueType.STYLE,
-                line=0,  # Should be > 0
+                line=-1,
                 description="Issue description",
                 suggestion="Fix suggestion",
             )
+
+    def test_line_zero_is_pr_level(self):
+        """Line 0 is valid: a PR-level finding (e.g. a design question)."""
+        issue = IssueDetail(
+            type=IssueType.MAINTAINABILITY,
+            line=0,
+            description="Could this be simpler?",
+            suggestion="Consider a plain function.",
+            is_question=True,
+        )
+        assert issue.line == 0
+        assert issue.is_question is True
 
     def test_invalid_confidence(self):
         """Test invalid confidence values."""
