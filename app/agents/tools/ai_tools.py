@@ -20,6 +20,8 @@ async def analyze_code_with_ai(
     patch: Optional[str] = None,
     pr_context: Optional[Dict[str, str]] = None,
     workspace: Optional[Workspace] = None,
+    repo_context: Optional[Dict[str, Any]] = None,
+    kb_hits: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """
     A tool that uses an AI model to analyze a code file for various issues.
@@ -31,6 +33,8 @@ async def analyze_code_with_ai(
         patch: Unified diff for this file in the PR, if available.
         pr_context: PR intent — {"title": ..., "body": ...}.
         workspace: Optional per-review checkout the model may investigate.
+        repo_context: Optional KB convention profile for the repository.
+        kb_hits: Optional retrieved KB context for this file.
 
     Returns:
         A list of issues found by the AI model, validated against the required schema.
@@ -44,6 +48,8 @@ async def analyze_code_with_ai(
         patch=patch,
         pr_context=pr_context,
         workspace=workspace,
+        repo_context=repo_context,
+        kb_hits=kb_hits,
     )
     logger.info(
         f"AI analysis for {file_path} completed, found {len(issues)} issues."
