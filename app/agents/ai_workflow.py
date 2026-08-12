@@ -10,10 +10,12 @@ from typing import Any, Dict, List, Optional, TypedDict
 
 from langgraph.graph import END, StateGraph
 
-from app.agents.pipeline_models import ReviewBrief
+from app.agents.pipeline_models import DesignJudgment, ReviewBrief
 from app.agents.tools.ai_tools import analyze_code_with_ai
+from app.agents.tools.workspace_tools import ToolContext
 from app.config.settings import get_settings
-from app.services.llm_service import LLMService
+from app.models.database import IssueSeverity, IssueType
+from app.services.llm_service import AIAnalysisIssue, LLMService
 from app.services.workspace import Workspace
 from app.utils.logger import logger
 
@@ -22,6 +24,10 @@ from app.utils.logger import logger
 DIFF_DIGEST_CAP = 40_000
 
 _TRUNCATION_MARKER = "\n... (truncated for length)"
+
+# PR-level findings (design judgment questions) are attributed to this
+# pseudo-file since they belong to the change-set, not any single file.
+PR_PSEUDO_FILE = "__pr__"
 
 
 class FileAnalysis(TypedDict):
@@ -45,6 +51,7 @@ class AIAnalysisState(TypedDict):
     workspace: Optional[Workspace]
     repo_context: Optional[Dict[str, Any]]
     brief: Optional[ReviewBrief]
+    pr_level_issues: List[Dict[str, Any]]
 
 
 def build_diff_digest(
@@ -115,13 +122,15 @@ class AIWorkflow:
         # Add nodes
         workflow.add_node("comprehend", self.comprehend_node)
         workflow.add_node("triage_pr", self.triage_pr_node)
+        workflow.add_node("design_judgment", self.design_judgment_node)
         workflow.add_node("analyze_files", self.analyze_files_node)
         workflow.add_node("synthesize_report", self.synthesize_report_node)
 
         # Define the flow
         workflow.set_entry_point("comprehend")
         workflow.add_edge("comprehend", "triage_pr")
-        workflow.add_edge("triage_pr", "analyze_files")
+        workflow.add_edge("triage_pr", "design_judgment")
+        workflow.add_edge("design_judgment", "analyze_files")
         workflow.add_edge("analyze_files", "synthesize_report")
         workflow.add_edge("synthesize_report", END)
 
@@ -149,6 +158,7 @@ class AIWorkflow:
             "workspace": workspace,
             "repo_context": repo_context,
             "brief": None,
+            "pr_level_issues": [],
         }
         final_state = await self.graph.ainvoke(initial_state)
         return self._format_output(final_state)
@@ -210,6 +220,113 @@ class AIWorkflow:
             f"AI triage identified {len(state['critical_files'])} critical files."
         )
         return state
+
+    async def design_judgment_node(self, state: AIAnalysisState) -> AIAnalysisState:
+        """Judge the whole change-set's design against an independent
+        expectation formed FIRST from the intent alone.
+
+        Flagged questions become `is_question` issues attributed to the
+        `__pr__` pseudo-file (carried in `pr_level_issues`). A provider
+        failure fails the run; tool failures already degrade inside the
+        investigation loop.
+        """
+        llm_service = state["llm_service"]
+        prompt = self._design_judgment_prompt(state)
+        workspace = state.get("workspace")
+        system_content = (
+            "You are a senior code reviewer judging whether a pull "
+            "request's design is proportional to its intent. The burden "
+            "of proof is on the code: complexity must be earned. Respond "
+            "only with the structured JSON as requested."
+        )
+        if workspace is not None:
+            system_content += (
+                " You have grep, read_file, read_base, and kb_search tools "
+                "over the repository checkout — verify claims against the "
+                "actual code before judging."
+            )
+        messages: List[Dict[str, Any]] = [
+            {"role": "system", "content": system_content},
+            {"role": "user", "content": prompt},
+        ]
+
+        if workspace is not None:
+            max_rounds = get_settings().agent.max_tool_rounds
+            model = llm_service.config.model_for("judgment")
+            messages = await llm_service._investigate(
+                messages, model, ToolContext(workspace=workspace), max_rounds
+            )
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        "Investigation complete. Now produce your final "
+                        "judgment as the structured result."
+                    ),
+                }
+            )
+
+        judgment: DesignJudgment = await llm_service.structured(
+            messages, DesignJudgment, tier="judgment"
+        )
+
+        if judgment.should_flag:
+            state["pr_level_issues"] = [
+                AIAnalysisIssue(
+                    type=IssueType.MAINTAINABILITY,
+                    severity=IssueSeverity.LOW,
+                    line=0,
+                    description=question,
+                    suggestion=(
+                        "Consider the simpler alternative: "
+                        f"{judgment.simplest_alternative}"
+                    ),
+                    is_question=True,
+                ).model_dump()
+                for question in judgment.questions
+            ]
+        else:
+            state["pr_level_issues"] = []
+        logger.info(
+            f"Design judgment: {judgment.complexity_verdict}, "
+            f"{len(state['pr_level_issues'])} question(s) raised for "
+            f"{PR_PSEUDO_FILE}."
+        )
+        return state
+
+    def _design_judgment_prompt(self, state: AIAnalysisState) -> str:
+        """Expectation-first prompt: simplest design, then the actual set."""
+        brief = state.get("brief")
+        pr_data = state["pr_data"]
+        intent = brief.intent if brief else pr_data.get("title", "")
+        brief_block = ""
+        if brief:
+            risks = ", ".join(brief.risk_areas) or "(none noted)"
+            concerns = ", ".join(brief.cross_file_concerns) or "(none noted)"
+            brief_block = (
+                f"Change summary: {brief.change_summary}\n"
+                f"Risk areas: {risks}\n"
+                f"Cross-file concerns: {concerns}\n"
+            )
+        file_lines = "\n".join(
+            f"- {f.get('filename', 'unknown')} "
+            f"({len(f.get('patch') or '')} patch chars)"
+            for f in state["files_data"]
+        )
+        return (
+            "Step 1 — independent expectation. Before considering the "
+            "actual code, describe the simplest design that satisfies "
+            "this intent:\n"
+            f"Intent: {intent}\n\n"
+            "Step 2 — compare that expectation to the actual change-set "
+            "below. Anything the code does beyond the simplest design "
+            "must justify itself; when it does not, raise a question to "
+            "the author. Conclude the design is proportional only after "
+            "genuinely arguing why it might not be.\n\n"
+            f"{brief_block}"
+            "Files changed (with patch sizes):\n"
+            f"{file_lines}\n"
+        )
 
     async def analyze_files_node(
         self, state: AIAnalysisState, max_concurrency: Optional[int] = None

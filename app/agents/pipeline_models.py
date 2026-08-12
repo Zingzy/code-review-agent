@@ -33,4 +33,34 @@ class ReviewBrief(BaseModel):
     )
 
 
-__all__ = ["ReviewBrief"]
+class DesignJudgment(BaseModel):
+    """Whole-PR proportionality verdict against the simplest alternative."""
+
+    simplest_alternative: str = Field(
+        ...,
+        description=(
+            "The simplest design that would satisfy the PR's intent, "
+            "described before looking at the actual code."
+        ),
+    )
+    complexity_verdict: str = Field(
+        ...,
+        description=(
+            "One of: proportional, over_engineered, unclear — how the "
+            "actual change-set compares to the simplest alternative."
+        ),
+    )
+    questions: List[str] = Field(
+        default_factory=list,
+        description="Questions to the author about unearned complexity.",
+    )
+    should_flag: bool = Field(
+        ...,
+        description=(
+            "True when the questions should be raised on the review; "
+            "False when the design is proportional to the intent."
+        ),
+    )
+
+
+__all__ = ["DesignJudgment", "ReviewBrief"]
