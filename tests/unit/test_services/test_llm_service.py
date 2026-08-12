@@ -29,6 +29,13 @@ def issue() -> AIAnalysisIssue:
     )
 
 
+def test_issue_defaults_include_pipeline_fields():
+    dumped = issue().model_dump()
+    assert dumped["confidence"] == 1.0
+    assert dumped["is_question"] is False
+    assert dumped["verified"] is False
+
+
 @pytest.mark.asyncio
 async def test_analyze_code_returns_issue_dicts():
     mock_create = AsyncMock(return_value=AIAnalysisResult(issues=[issue()]))

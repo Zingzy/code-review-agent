@@ -33,6 +33,16 @@ class AIAnalysisIssue(BaseModel):
     line: int = Field(..., description="The line number where the issue occurs.")
     description: str = Field(..., description="A description of the issue.")
     suggestion: str = Field(..., description="A suggestion to fix the issue.")
+    confidence: float = Field(
+        1.0, description="How confident the reviewer is in this finding (0-1)."
+    )
+    is_question: bool = Field(
+        False,
+        description="True when this is a question to the author, not a defect.",
+    )
+    verified: bool = Field(
+        False, description="True once the finding survived adversarial verification."
+    )
 
     @field_validator("type", mode="before")
     def validate_issue_type(cls, v):

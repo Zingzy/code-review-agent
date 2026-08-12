@@ -10,11 +10,18 @@ from typing import Any, Dict, List, Optional, TypedDict
 
 from langgraph.graph import END, StateGraph
 
+from app.agents.pipeline_models import ReviewBrief
 from app.agents.tools.ai_tools import analyze_code_with_ai
 from app.config.settings import get_settings
 from app.services.llm_service import LLMService
 from app.services.workspace import Workspace
 from app.utils.logger import logger
+
+# The comprehend stage sees every patch at once; cap the concatenation so a
+# giant PR cannot blow the context window (largest files truncated first).
+DIFF_DIGEST_CAP = 40_000
+
+_TRUNCATION_MARKER = "\n... (truncated for length)"
 
 
 class FileAnalysis(TypedDict):
@@ -37,6 +44,45 @@ class AIAnalysisState(TypedDict):
     llm_service: LLMService
     workspace: Optional[Workspace]
     repo_context: Optional[Dict[str, Any]]
+    brief: Optional[ReviewBrief]
+
+
+def build_diff_digest(
+    files_data: List[Dict[str, Any]], cap: int = DIFF_DIGEST_CAP
+) -> str:
+    """Concatenate all patches into one digest, capped at ~`cap` chars.
+
+    When over the cap, the largest patches are truncated first (with a
+    visible marker) so small files always survive intact. Truncation is
+    logged — never silent.
+    """
+    entries = [
+        (f.get("filename", "unknown"), f.get("patch") or "(no patch available)")
+        for f in files_data
+    ]
+    budgets = _fit_to_cap([len(patch) for _, patch in entries], cap)
+    parts = []
+    for (filename, patch), budget in zip(entries, budgets):
+        if len(patch) > budget:
+            logger.warning(
+                f"Diff digest cap {cap}: truncating {filename} "
+                f"from {len(patch)} to {budget} chars"
+            )
+            patch = patch[:budget] + _TRUNCATION_MARKER
+        parts.append(f"--- {filename} ---\n{patch}")
+    return "\n\n".join(parts)
+
+
+def _fit_to_cap(sizes: List[int], cap: int) -> List[int]:
+    """Per-entry budgets summing to <= cap; smaller entries keep full size,
+    the remainder is split evenly among the larger ones."""
+    budgets = [0] * len(sizes)
+    remaining, left = cap, len(sizes)
+    for index in sorted(range(len(sizes)), key=lambda i: sizes[i]):
+        budgets[index] = min(sizes[index], remaining // max(left, 1))
+        remaining -= budgets[index]
+        left -= 1
+    return budgets
 
 
 def compute_quality_score(
@@ -67,12 +113,14 @@ class AIWorkflow:
         workflow = StateGraph(AIAnalysisState)
 
         # Add nodes
+        workflow.add_node("comprehend", self.comprehend_node)
         workflow.add_node("triage_pr", self.triage_pr_node)
         workflow.add_node("analyze_files", self.analyze_files_node)
         workflow.add_node("synthesize_report", self.synthesize_report_node)
 
         # Define the flow
-        workflow.set_entry_point("triage_pr")
+        workflow.set_entry_point("comprehend")
+        workflow.add_edge("comprehend", "triage_pr")
         workflow.add_edge("triage_pr", "analyze_files")
         workflow.add_edge("analyze_files", "synthesize_report")
         workflow.add_edge("synthesize_report", END)
@@ -100,9 +148,52 @@ class AIWorkflow:
             "llm_service": llm_service,
             "workspace": workspace,
             "repo_context": repo_context,
+            "brief": None,
         }
         final_state = await self.graph.ainvoke(initial_state)
         return self._format_output(final_state)
+
+    async def comprehend_node(self, state: AIAnalysisState) -> AIAnalysisState:
+        """Build a ReviewBrief from the PR intent plus the full diff.
+
+        Runs before triage so every later stage can reason about the whole
+        change-set. A provider failure here fails the run — reviewing
+        without comprehension would silently degrade every stage after it.
+        """
+        pr_data = state["pr_data"]
+        digest = build_diff_digest(state["files_data"])
+        body = (pr_data.get("body") or "").strip()[:2000]
+        prompt = (
+            "Read this pull request and produce a review brief for the "
+            "reviewers who will examine each file.\n\n"
+            f"Title: {pr_data.get('title', '')}\n"
+            f"Description: {body or '(no description)'}\n\n"
+            "**All changes (unified diffs, largest files may be truncated):**\n"
+            f"{digest}\n\n"
+            "Describe the PR's intent, summarize the change-set, note per "
+            "file what changed and why it matters, and call out risk areas "
+            "and cross-file concerns."
+        )
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are a senior code reviewer forming an understanding "
+                    "of a pull request before reviewing it. Respond only "
+                    "with the structured JSON as requested."
+                ),
+            },
+            {"role": "user", "content": prompt},
+        ]
+        brief = await state["llm_service"].structured(
+            messages, ReviewBrief, tier="comprehend"
+        )
+        state["brief"] = brief
+        logger.info(
+            f"Comprehend stage produced a brief covering "
+            f"{len(brief.file_notes)} files."
+        )
+        return state
 
     async def triage_pr_node(self, state: AIAnalysisState) -> AIAnalysisState:
         """
