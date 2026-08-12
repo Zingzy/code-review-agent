@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, TypedDict
 
 from langgraph.graph import END, StateGraph
 
+from app.agents.lenses import LENSES
 from app.agents.pipeline_models import DesignJudgment, ReviewBrief
 from app.agents.tools.ai_tools import analyze_code_with_ai
 from app.agents.tools.workspace_tools import ToolContext
@@ -329,34 +330,52 @@ class AIWorkflow:
         )
 
     async def analyze_files_node(
-        self, state: AIAnalysisState, max_concurrency: Optional[int] = None
+        self,
+        state: AIAnalysisState,
+        max_concurrency: Optional[int] = None,
+        lenses: Optional[List[str]] = None,
     ) -> AIAnalysisState:
-        """Analyze all triaged files concurrently, bounded by a semaphore.
+        """Fan out files × configured lenses concurrently under one semaphore.
 
-        One file's LLMAnalysisError fails the whole run (asyncio.gather
-        propagates the first exception) — loud beats a silently partial
-        review.
+        Every (file, lens) pair is one bounded analysis unit; per-file
+        issues are merged across lenses afterwards (overlap is handled by
+        the consistency stage, not here). One unit's LLMAnalysisError fails
+        the whole run (asyncio.gather propagates the first exception) —
+        loud beats a silently partial review.
         """
         if max_concurrency is None:
             max_concurrency = get_settings().agent.max_concurrent_analyses
+        if lenses is None:
+            lenses = get_settings().agent.lenses
+        unknown = [name for name in lenses if name not in LENSES]
+        if unknown:
+            raise ValueError(
+                f"Unknown review lenses configured: {unknown}; "
+                f"valid lenses: {sorted(LENSES)}"
+            )
         semaphore = asyncio.Semaphore(max_concurrency)
         files_by_path = {f.get("filename"): f for f in state["files_data"]}
         llm_service = state["llm_service"]
         workspace = state.get("workspace")
         repo_context = state.get("repo_context")
+        brief = state.get("brief")
         pr_context = {
             "title": state["pr_data"].get("title", ""),
             "body": state["pr_data"].get("body", ""),
         }
 
-        async def analyze_one(file_path: str) -> Optional[FileAnalysis]:
-            file_data = files_by_path.get(file_path)
-            if not file_data or not file_data.get("content"):
-                logger.warning(f"No content for {file_path}, skipping analysis.")
-                return None
+        async def analyze_unit(
+            file_path: str, file_data: Dict[str, Any], lens: str
+        ) -> List[Dict[str, Any]]:
+            brief_context = None
+            if brief is not None:
+                brief_context = {
+                    "intent": brief.intent,
+                    "file_note": brief.file_notes.get(file_path, ""),
+                }
             async with semaphore:
-                logger.info(f"AI is analyzing file: {file_path}")
-                issues = await analyze_code_with_ai(
+                logger.info(f"AI is analyzing {file_path} through the {lens} lens")
+                return await analyze_code_with_ai(
                     llm_service,
                     file_path,
                     file_data["content"],
@@ -365,13 +384,32 @@ class AIWorkflow:
                     workspace=workspace,
                     repo_context=repo_context,
                     kb_hits=file_data.get("kb_hits"),
+                    lens=lens,
+                    brief_context=brief_context,
                 )
-            return {"file_path": file_path, "issues": issues}
 
-        results = await asyncio.gather(
-            *(analyze_one(path) for path in state["critical_files"])
+        units: List[tuple] = []
+        for file_path in state["critical_files"]:
+            file_data = files_by_path.get(file_path)
+            if not file_data or not file_data.get("content"):
+                logger.warning(f"No content for {file_path}, skipping analysis.")
+                continue
+            for lens in lenses:
+                units.append((file_path, analyze_unit(file_path, file_data, lens)))
+
+        logger.info(
+            f"Lens fan-out: {len(units)} analysis units "
+            f"({len({path for path, _ in units})} files × {len(lenses)} lenses)"
         )
-        state["analysis_results"] = [r for r in results if r is not None]
+        unit_results = await asyncio.gather(*(coro for _, coro in units))
+
+        merged: Dict[str, List[Dict[str, Any]]] = {}
+        for (file_path, _), issues in zip(units, unit_results):
+            merged.setdefault(file_path, []).extend(issues)
+        state["analysis_results"] = [
+            {"file_path": path, "issues": issues}
+            for path, issues in merged.items()
+        ]
         return state
 
     async def synthesize_report_node(self, state: AIAnalysisState) -> AIAnalysisState:

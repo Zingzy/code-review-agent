@@ -12,6 +12,7 @@ import instructor
 import litellm
 from pydantic import BaseModel, Field, field_validator
 
+from app.agents.lenses import LENSES
 from app.agents.tools.workspace_tools import (
     TOOL_DEFINITIONS,
     ToolContext,
@@ -95,6 +96,8 @@ class LLMService:
         workspace: Optional[Workspace] = None,
         repo_context: Optional[Dict[str, Any]] = None,
         kb_hits: Optional[List[Dict[str, Any]]] = None,
+        lens: Optional[str] = None,
+        brief_context: Optional[Dict[str, str]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Analyze code content using the configured LLM.
@@ -114,6 +117,10 @@ class LLMService:
                 never_do, testing) rendered as data in the prompt.
             kb_hits: Optional retrieved KB hits for this file, rendered as
                 data in the prompt.
+            lens: Optional review lens name (see app.agents.lenses.LENSES);
+                the pass reports only findings within that lens.
+            brief_context: Optional comprehension brief for this file —
+                {"intent": ..., "file_note": ...}.
 
         Returns:
             A list of validated issues found in the code.
@@ -131,12 +138,19 @@ class LLMService:
             pr_context,
             repo_context=repo_context,
             kb_hits=kb_hits,
+            lens=lens,
+            brief_context=brief_context,
         )
 
         system_content = (
             "You are an expert code reviewer. Analyze the provided code and "
             "identify issues. Respond only with the structured JSON as requested."
         )
+        if lens is not None:
+            system_content += (
+                f" This pass reviews through the '{lens}' lens only — "
+                "report findings within that lens and skip everything else."
+            )
         if workspace is not None:
             system_content += (
                 " You have grep, read_file, and read_base tools over the "
@@ -274,6 +288,8 @@ class LLMService:
         pr_context: Optional[Dict[str, str]] = None,
         repo_context: Optional[Dict[str, Any]] = None,
         kb_hits: Optional[List[Dict[str, Any]]] = None,
+        lens: Optional[str] = None,
+        brief_context: Optional[Dict[str, str]] = None,
     ) -> str:
         """Build a diff-first review prompt.
 
@@ -289,6 +305,26 @@ class LLMService:
                 "**Pull request intent (review the change against this):**\n"
                 f"Title: {pr_context.get('title', '')}\n"
                 f"Description: {body or '(no description)'}\n\n"
+            )
+
+        brief_block = ""
+        if brief_context and any(brief_context.values()):
+            lines = []
+            if brief_context.get("intent"):
+                lines.append(f"PR intent: {brief_context['intent']}")
+            if brief_context.get("file_note"):
+                lines.append(f"This file: {brief_context['file_note']}")
+            brief_block = (
+                "**Review brief (from whole-PR comprehension):**\n"
+                + "\n".join(lines)
+                + "\n\n"
+            )
+
+        lens_block = ""
+        if lens:
+            lens_block = (
+                f"**Review lens — {lens} (report only findings within this "
+                f"lens):**\n{LENSES[lens]}\n\n"
             )
 
         knowledge = self._render_repo_knowledge(repo_context)
@@ -316,7 +352,7 @@ class LLMService:
         return f"""
         Analyze the following change from the file `{file_path}` for **{analysis_type.upper()}** issues.
 
-        {intent}{knowledge}{context_hits}{subject}
+        {intent}{brief_block}{knowledge}{context_hits}{lens_block}{subject}
         **Instructions:**
         {focus}2.  For each issue found, provide the line number, a clear description, a suggested fix, and a severity level.
         3.  The `type` must be one of: {", ".join([e.value for e in IssueType])}.

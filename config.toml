@@ -67,6 +67,8 @@ chunk_size = 1000
 max_concurrent_analyses = 5
 max_tool_rounds = 6
 retry_attempts = 3
+# Per-file review lenses; trim this list to cut LLM calls (files × lenses).
+lenses = ["correctness", "security", "tests", "clarity"]
 analysis_languages = ["python", "javascript", "typescript", "java", "go", "rust", "cpp", "c#", "php", "ruby"]
 
 [cache]

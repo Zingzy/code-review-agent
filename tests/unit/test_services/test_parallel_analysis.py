@@ -1,4 +1,5 @@
-"""Parallel bounded analysis: all files analyzed, concurrency capped, failures loud."""
+"""Parallel bounded analysis: every file × lens unit runs, concurrency capped,
+failures loud."""
 
 import asyncio
 from unittest.mock import AsyncMock
@@ -20,6 +21,8 @@ def make_state(n_files):
         "analysis_results": [],
         "final_summary": {},
         "llm_service": AsyncMock(),
+        "brief": None,
+        "pr_level_issues": [],
     }
 
 
@@ -27,26 +30,32 @@ class ConcurrencyProbe:
     def __init__(self):
         self.in_flight = 0
         self.max_in_flight = 0
+        self.calls = 0
 
     async def __call__(self, file_path, code_content, analysis_type, **kwargs):
         self.in_flight += 1
+        self.calls += 1
         self.max_in_flight = max(self.max_in_flight, self.in_flight)
         await asyncio.sleep(0.01)
         self.in_flight -= 1
-        return [{"line": 1, "file": file_path}]
+        return [{"line": 1, "file": file_path, "lens": kwargs.get("lens")}]
 
 
 @pytest.mark.asyncio
-async def test_all_files_analyzed_with_bounded_concurrency():
+async def test_all_units_analyzed_with_bounded_concurrency():
     workflow = AIWorkflow.__new__(AIWorkflow)
-    state = make_state(6)
+    state = make_state(3)
     probe = ConcurrencyProbe()
     state["llm_service"].analyze_code = probe
 
-    result = await workflow.analyze_files_node(state, max_concurrency=2)
+    result = await workflow.analyze_files_node(
+        state, max_concurrency=2, lenses=["correctness", "security"]
+    )
 
-    assert len(result["analysis_results"]) == 6
-    assert probe.max_in_flight <= 2
+    assert probe.calls == 6  # 3 files × 2 lenses, every unit runs
+    assert len(result["analysis_results"]) == 3  # merged back to one per file
+    assert all(len(r["issues"]) == 2 for r in result["analysis_results"])
+    assert probe.max_in_flight <= 2  # semaphore bounds files AND lenses
     assert probe.max_in_flight > 1  # actually parallel, not sequential
 
 
@@ -59,7 +68,9 @@ async def test_one_failure_fails_the_run():
     )
 
     with pytest.raises(LLMAnalysisError):
-        await workflow.analyze_files_node(state, max_concurrency=2)
+        await workflow.analyze_files_node(
+            state, max_concurrency=2, lenses=["correctness", "security"]
+        )
 
 
 @pytest.mark.asyncio
@@ -70,7 +81,10 @@ async def test_files_without_content_are_skipped():
     probe = ConcurrencyProbe()
     state["llm_service"].analyze_code = probe
 
-    result = await workflow.analyze_files_node(state, max_concurrency=2)
+    result = await workflow.analyze_files_node(
+        state, max_concurrency=2, lenses=["correctness", "security"]
+    )
 
+    assert probe.calls == 2  # no lens units at all for the empty file
     assert len(result["analysis_results"]) == 1
     assert result["analysis_results"][0]["file_path"] == "f0.py"

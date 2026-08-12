@@ -136,6 +136,16 @@ class TestConfigModels:
         assert "python" in config.analysis_languages
         assert "javascript" in config.analysis_languages
 
+    def test_agent_config_default_lenses(self):
+        """Test AgentConfig ships the four review lenses by default."""
+        config = AgentConfig()
+        assert config.lenses == ["correctness", "security", "tests", "clarity"]
+
+    def test_agent_config_lenses_are_tunable(self):
+        """Test the lens list can be trimmed from config."""
+        config = AgentConfig(lenses=["correctness"])
+        assert config.lenses == ["correctness"]
+
     def test_cache_config_defaults(self):
         """Test CacheConfig default values."""
         config = CacheConfig()
