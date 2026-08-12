@@ -133,3 +133,14 @@ def test_analysis_result_repairs_invalid_x_escapes():
     result = AIAnalysisResult(issues=payload)
     assert len(result.issues) == 1
     assert "[0m" in result.issues[0].description
+
+
+def test_analysis_result_tolerates_trailing_garbage():
+    """Malformed double-encoded payloads can carry a stray closing brace."""
+    payload = (
+        '[{"type": "bug", "severity": "low", "line": 2,'
+        ' "description": "d", "suggestion": "s", "confidence": 0.6}]}\n'
+    )
+    result = AIAnalysisResult(issues=payload)
+    assert len(result.issues) == 1
+    assert result.issues[0].confidence == 0.6

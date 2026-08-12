@@ -43,9 +43,17 @@ def decode_stringified_json(v: Any) -> Any:
     candidate = v.strip()
     if not candidate or candidate[0] not in "[{":
         return v
+    decoder = json.JSONDecoder(strict=False)
     for attempt in (candidate, _INVALID_X_ESCAPE.sub(r"\\u00\1", candidate)):
         try:
             return json.loads(attempt, strict=False)
+        except json.JSONDecodeError:
+            pass
+        try:
+            # Malformed payloads often carry trailing garbage (a stray
+            # closing brace, a newline); take the first valid JSON value.
+            value, _ = decoder.raw_decode(attempt)
+            return value
         except json.JSONDecodeError:
             continue
     return v
