@@ -249,6 +249,126 @@ class TestGitHubService:
 
             assert "exceeds maximum" in str(exc_info.value)
 
+    def test_get_existing_review_comments_success(self):
+        """Review comments and issue comments merge into one normalized list."""
+        service = GitHubService("test_token")
+
+        review_comment = Mock()
+        review_comment.path = "app/main.py"
+        review_comment.line = 12
+        review_comment.original_line = 10
+        review_comment.body = "This loop looks off-by-one."
+        review_comment.user = Mock()
+        review_comment.user.login = "sourcery-ai[bot]"
+
+        issue_comment = Mock()
+        issue_comment.body = "Overall looks good, one concern inline."
+        issue_comment.user = Mock()
+        issue_comment.user.login = "humanreviewer"
+
+        mock_pr = Mock()
+        mock_pr.get_review_comments.return_value = [review_comment]
+        mock_pr.get_issue_comments.return_value = [issue_comment]
+
+        with patch.object(service, "get_pull_request", return_value=mock_pr):
+            comments = service.get_existing_review_comments(
+                "https://github.com/testorg/testrepo", 42
+            )
+
+        assert comments == [
+            {
+                "path": "app/main.py",
+                "line": 12,
+                "body": "This loop looks off-by-one.",
+                "author": "sourcery-ai[bot]",
+            },
+            {
+                "path": None,
+                "line": None,
+                "body": "Overall looks good, one concern inline.",
+                "author": "humanreviewer",
+            },
+        ]
+
+    def test_get_existing_review_comments_line_falls_back_to_original(self):
+        """Outdated review comments (line=None) fall back to original_line."""
+        service = GitHubService("test_token")
+
+        review_comment = Mock()
+        review_comment.path = "app/old.py"
+        review_comment.line = None
+        review_comment.original_line = 7
+        review_comment.body = "stale but still relevant"
+        review_comment.user = Mock()
+        review_comment.user.login = "someone"
+
+        mock_pr = Mock()
+        mock_pr.get_review_comments.return_value = [review_comment]
+        mock_pr.get_issue_comments.return_value = []
+
+        with patch.object(service, "get_pull_request", return_value=mock_pr):
+            comments = service.get_existing_review_comments(
+                "https://github.com/testorg/testrepo", 42
+            )
+
+        assert comments[0]["line"] == 7
+
+    def test_get_existing_review_comments_caps_body_length(self):
+        """Comment bodies are capped at 500 characters."""
+        service = GitHubService("test_token")
+
+        issue_comment = Mock()
+        issue_comment.body = "x" * 2000
+        issue_comment.user = Mock()
+        issue_comment.user.login = "verbose-bot"
+
+        mock_pr = Mock()
+        mock_pr.get_review_comments.return_value = []
+        mock_pr.get_issue_comments.return_value = [issue_comment]
+
+        with patch.object(service, "get_pull_request", return_value=mock_pr):
+            comments = service.get_existing_review_comments(
+                "https://github.com/testorg/testrepo", 42
+            )
+
+        assert len(comments[0]["body"]) == 500
+
+    def test_get_existing_review_comments_handles_missing_fields(self):
+        """None bodies and missing users normalize without crashing."""
+        service = GitHubService("test_token")
+
+        review_comment = Mock()
+        review_comment.path = "app/main.py"
+        review_comment.line = 3
+        review_comment.original_line = 3
+        review_comment.body = None
+        review_comment.user = None
+
+        mock_pr = Mock()
+        mock_pr.get_review_comments.return_value = [review_comment]
+        mock_pr.get_issue_comments.return_value = []
+
+        with patch.object(service, "get_pull_request", return_value=mock_pr):
+            comments = service.get_existing_review_comments(
+                "https://github.com/testorg/testrepo", 42
+            )
+
+        assert comments[0]["body"] == ""
+        assert comments[0]["author"] == ""
+
+    def test_get_existing_review_comments_wraps_unexpected_errors(self):
+        """Unexpected errors surface as GitHubAPIException."""
+        service = GitHubService("test_token")
+
+        mock_pr = Mock()
+        mock_pr.get_review_comments.side_effect = RuntimeError("boom")
+
+        with patch.object(service, "get_pull_request", return_value=mock_pr):
+            with pytest.raises(GitHubAPIException):
+                service.get_existing_review_comments(
+                    "https://github.com/testorg/testrepo", 42
+                )
+
     def test_rate_limit_info_update(self):
         """Test rate limit information update."""
         service = GitHubService("test_token")
