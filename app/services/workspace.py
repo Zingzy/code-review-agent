@@ -26,6 +26,14 @@ class Workspace:
     base_dir: str
 
     def cleanup(self) -> None:
+        # Destroy any cloud sandboxes holding this checkout before the
+        # local files go (import here: workspace_tools imports both modules).
+        try:
+            from app.services.sandbox import release_workspace_sandboxes
+
+            release_workspace_sandboxes(self.root)
+        except Exception as e:  # noqa: BLE001 - rmtree must still run
+            logger.warning(f"Sandbox release for {self.root} failed: {e}")
         shutil.rmtree(self.root, ignore_errors=True)
         logger.debug(f"Workspace {self.root} removed")
 
