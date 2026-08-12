@@ -5,11 +5,27 @@ Each pipeline stage that calls `LLMService.structured()` gets its response
 validated against one of these models.
 """
 
-from typing import Annotated, Dict, List, Optional
+import json
+from typing import Annotated, Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.services.llm_service import AIAnalysisIssue
+
+
+def _decode_stringified(v: Any) -> Any:
+    """Decode containers the provider double-encoded as JSON strings.
+
+    Anthropic tool calls occasionally serialize a nested list/dict field as
+    a JSON string; decode it rather than failing the whole stage. Invalid
+    JSON is returned untouched so pydantic reports the real shape error.
+    """
+    if isinstance(v, str):
+        try:
+            return json.loads(v)
+        except json.JSONDecodeError:
+            return v
+    return v
 
 
 class ReviewBrief(BaseModel):
@@ -33,6 +49,10 @@ class ReviewBrief(BaseModel):
         default_factory=list,
         description="Interactions between files that reviewers must check.",
     )
+
+    _decode = field_validator(
+        "file_notes", "risk_areas", "cross_file_concerns", mode="before"
+    )(_decode_stringified)
 
 
 class DesignJudgment(BaseModel):
@@ -63,6 +83,8 @@ class DesignJudgment(BaseModel):
             "False when the design is proportional to the intent."
         ),
     )
+
+    _decode = field_validator("questions", mode="before")(_decode_stringified)
 
 
 class CrossFileIssue(AIAnalysisIssue):
@@ -97,6 +119,10 @@ class ConsistencyReview(BaseModel):
             "best-phrased duplicate; list only the redundant ones."
         ),
     )
+
+    _decode = field_validator(
+        "cross_file_issues", "duplicate_indexes", mode="before"
+    )(_decode_stringified)
 
 
 class VerifiedIssue(BaseModel):

@@ -102,3 +102,23 @@ async def test_structured_wraps_provider_failure():
         await service.structured(
             [{"role": "user", "content": "x"}], AIAnalysisResult
         )
+
+
+def test_analysis_result_decodes_stringified_issues():
+    """Anthropic sometimes double-encodes the issues array as a JSON string."""
+    import json as _json
+
+    payload = _json.dumps(
+        [
+            {
+                "type": "bug",
+                "severity": "high",
+                "line": 3,
+                "description": "off-by-one",
+                "suggestion": "use range(n)",
+            }
+        ]
+    )
+    result = AIAnalysisResult(issues=payload)
+    assert len(result.issues) == 1
+    assert result.issues[0].line == 3

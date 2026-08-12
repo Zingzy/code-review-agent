@@ -80,6 +80,17 @@ class AIAnalysisResult(BaseModel):
         ..., description="A list of issues found in the code."
     )
 
+    @field_validator("issues", mode="before")
+    def parse_stringified_list(cls, v):
+        # Anthropic tool calls occasionally double-encode nested arrays as
+        # JSON strings; decode instead of failing the whole review.
+        if isinstance(v, str):
+            try:
+                return json.loads(v)
+            except json.JSONDecodeError:
+                return v  # let pydantic report the real shape error
+        return v
+
 
 class LLMService:
     """
