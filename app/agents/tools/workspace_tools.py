@@ -7,13 +7,33 @@ hard-capped in size. Nothing here executes repository code.
 
 import json
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Callable, Dict, Optional
+from uuid import UUID
 
+from app.services.kb.search import kb_search
 from app.services.workspace import Workspace
 from app.utils.logger import logger
 
 MAX_OUTPUT_CHARS = 8000
+
+# How many KB hits one kb_search tool call returns to the model.
+KB_SEARCH_K = 8
+
+
+@dataclass
+class ToolContext:
+    """Everything a tool call may need: the checkout plus optional KB access.
+
+    `session_factory` is an async-context-manager factory (e.g.
+    `DatabaseManager.get_session`); when it or `kb_repo_id` is missing the
+    kb_search tool degrades to "Knowledge base unavailable."
+    """
+
+    workspace: Workspace
+    kb_repo_id: Optional[UUID] = None
+    session_factory: Optional[Callable[[], Any]] = None
 
 TOOL_DEFINITIONS = [
     {
@@ -65,6 +85,27 @@ TOOL_DEFINITIONS = [
                     "end_line": {"type": "integer"},
                 },
                 "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "kb_search",
+            "description": (
+                "Search the repository's knowledge base: conventions, past "
+                "design notes, code chunks. Use before claiming 'this repo "
+                "never/always does X'."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Search terms (names, conventions, concepts)",
+                    },
+                },
+                "required": ["query"],
             },
         },
     },
@@ -121,16 +162,35 @@ def read_base(ws: Workspace, path: str, start_line: int | None = None, end_line:
     return _read(ws.base_dir, path, start_line, end_line)
 
 
+async def _kb_search(ctx: ToolContext, query: str) -> str:
+    """Pull-mode KB search; degrades to a plain message without a KB."""
+    if ctx.session_factory is None or ctx.kb_repo_id is None:
+        return "Knowledge base unavailable."
+    async with ctx.session_factory() as session:
+        hits = await kb_search(session, ctx.kb_repo_id, query, k=KB_SEARCH_K)
+    if not hits:
+        return "No knowledge base results."
+    lines = "\n".join(
+        f"- {hit.get('source', '')}: {hit.get('snippet', '')}" for hit in hits
+    )
+    return _cap(lines)
+
+
+# Sync handlers operate on the workspace alone; kb_search is dispatched
+# separately because it is async and needs the full ToolContext.
 _HANDLERS = {"grep": grep, "read_file": read_file, "read_base": read_base}
 
 
-def execute_tool(ws: Workspace, name: str, arguments: Dict[str, Any]) -> str:
+async def execute_tool(ctx: ToolContext, name: str, arguments: Dict[str, Any]) -> str:
     """Dispatch one model tool call; never raises — errors go back as text."""
-    handler = _HANDLERS.get(name)
-    if handler is None:
-        return f"Unknown tool: {name}"
     try:
-        result = handler(ws, **arguments)
+        if name == "kb_search":
+            result = await _kb_search(ctx, **arguments)
+        else:
+            handler = _HANDLERS.get(name)
+            if handler is None:
+                return f"Unknown tool: {name}"
+            result = handler(ctx.workspace, **arguments)
     except TypeError as e:
         return f"Bad arguments for {name}: {e}"
     except Exception as e:  # tool failures inform the model, never kill the run

@@ -22,6 +22,8 @@ async def analyze_code_with_ai(
     workspace: Optional[Workspace] = None,
     repo_context: Optional[Dict[str, Any]] = None,
     kb_hits: Optional[List[Dict[str, Any]]] = None,
+    lens: Optional[str] = None,
+    brief_context: Optional[Dict[str, str]] = None,
 ) -> List[Dict[str, Any]]:
     """
     A tool that uses an AI model to analyze a code file for various issues.
@@ -35,12 +37,16 @@ async def analyze_code_with_ai(
         workspace: Optional per-review checkout the model may investigate.
         repo_context: Optional KB convention profile for the repository.
         kb_hits: Optional retrieved KB context for this file.
+        lens: Optional review lens for this pass (see app.agents.lenses).
+        brief_context: Optional comprehension brief for this file —
+            {"intent": ..., "file_note": ...}.
 
     Returns:
         A list of issues found by the AI model, validated against the required schema.
     """
-    analysis_type = "comprehensive"  # Defaulting to comprehensive for now
-    logger.info(f"Executing AI-powered analysis for {file_path}")
+    # A lens pass is that lens's analysis; without one, stay comprehensive.
+    analysis_type = lens or "comprehensive"
+    logger.info(f"Executing AI-powered {analysis_type} analysis for {file_path}")
     issues = await llm_service.analyze_code(
         file_path,
         code_content,
@@ -50,6 +56,8 @@ async def analyze_code_with_ai(
         workspace=workspace,
         repo_context=repo_context,
         kb_hits=kb_hits,
+        lens=lens,
+        brief_context=brief_context,
     )
     logger.info(
         f"AI analysis for {file_path} completed, found {len(issues)} issues."

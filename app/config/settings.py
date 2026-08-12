@@ -117,6 +117,7 @@ class AgentConfig(BaseModel):
     max_concurrent_analyses: int = 5
     max_tool_rounds: int = 6
     retry_attempts: int = 3
+    lenses: List[str] = ["correctness", "security", "tests", "clarity"]
     analysis_languages: List[str] = [
         "python",
         "javascript",
