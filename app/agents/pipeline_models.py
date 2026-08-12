@@ -5,9 +5,11 @@ Each pipeline stage that calls `LLMService.structured()` gets its response
 validated against one of these models.
 """
 
-from typing import Dict, List
+from typing import Annotated, Dict, List
 
 from pydantic import BaseModel, Field
+
+from app.services.llm_service import AIAnalysisIssue
 
 
 class ReviewBrief(BaseModel):
@@ -63,4 +65,66 @@ class DesignJudgment(BaseModel):
     )
 
 
-__all__ = ["DesignJudgment", "ReviewBrief"]
+class CrossFileIssue(AIAnalysisIssue):
+    """An issue spanning files, attributed to the file where it should be
+    fixed (the line number refers to that file's new version)."""
+
+    file_path: str = Field(
+        ...,
+        description=(
+            "Path of the changed file this issue is attributed to — the "
+            "file where the fix belongs."
+        ),
+    )
+
+
+class ConsistencyReview(BaseModel):
+    """Whole-change-set pass: cross-file drift plus duplicate findings."""
+
+    cross_file_issues: List[CrossFileIssue] = Field(
+        default_factory=list,
+        description=(
+            "Issues visible only across files: signature changes whose "
+            "callers were not updated, changed-X-forgot-Y drift, the same "
+            "concern handled inconsistently in different files."
+        ),
+    )
+    duplicate_indexes: List[Annotated[int, Field(ge=0)]] = Field(
+        default_factory=list,
+        description=(
+            "Indexes (from the numbered candidate list) of issues that "
+            "duplicate another candidate and must be dropped. Keep the "
+            "best-phrased duplicate; list only the redundant ones."
+        ),
+    )
+
+
+class VerifiedIssue(BaseModel):
+    """Adversarial verification verdict for one candidate finding."""
+
+    refuted: bool = Field(
+        ...,
+        description=(
+            "True when the finding does not hold against the actual code "
+            "— including when the evidence for it is missing."
+        ),
+    )
+    reason: str = Field(
+        ...,
+        description="The concrete evidence that refutes or confirms it.",
+    )
+    confidence: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        description="Confidence in this verdict, 0 to 1.",
+    )
+
+
+__all__ = [
+    "ConsistencyReview",
+    "CrossFileIssue",
+    "DesignJudgment",
+    "ReviewBrief",
+    "VerifiedIssue",
+]

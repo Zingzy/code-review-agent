@@ -11,7 +11,12 @@ from typing import Any, Dict, List, Optional, TypedDict
 from langgraph.graph import END, StateGraph
 
 from app.agents.lenses import LENSES
-from app.agents.pipeline_models import DesignJudgment, ReviewBrief
+from app.agents.pipeline_models import (
+    ConsistencyReview,
+    DesignJudgment,
+    ReviewBrief,
+    VerifiedIssue,
+)
 from app.agents.tools.ai_tools import analyze_code_with_ai
 from app.agents.tools.workspace_tools import ToolContext
 from app.config.settings import get_settings
@@ -125,6 +130,8 @@ class AIWorkflow:
         workflow.add_node("triage_pr", self.triage_pr_node)
         workflow.add_node("design_judgment", self.design_judgment_node)
         workflow.add_node("analyze_files", self.analyze_files_node)
+        workflow.add_node("consistency", self.consistency_node)
+        workflow.add_node("verify", self.verify_node)
         workflow.add_node("synthesize_report", self.synthesize_report_node)
 
         # Define the flow
@@ -132,7 +139,9 @@ class AIWorkflow:
         workflow.add_edge("comprehend", "triage_pr")
         workflow.add_edge("triage_pr", "design_judgment")
         workflow.add_edge("design_judgment", "analyze_files")
-        workflow.add_edge("analyze_files", "synthesize_report")
+        workflow.add_edge("analyze_files", "consistency")
+        workflow.add_edge("consistency", "verify")
+        workflow.add_edge("verify", "synthesize_report")
         workflow.add_edge("synthesize_report", END)
 
         return workflow.compile()
@@ -410,6 +419,219 @@ class AIWorkflow:
             {"file_path": path, "issues": issues}
             for path, issues in merged.items()
         ]
+        return state
+
+    async def consistency_node(self, state: AIAnalysisState) -> AIAnalysisState:
+        """One whole-change-set pass: cross-file drift the per-file lenses
+        cannot see (signature↔caller, changed-X-forgot-Y) plus deduplication
+        of the same problem reported by two lenses.
+
+        A provider failure fails the run; out-of-range duplicate indexes
+        from the model are logged and ignored, never applied blindly.
+        """
+        llm_service = state["llm_service"]
+        candidates: List[tuple] = [
+            (PR_PSEUDO_FILE, issue) for issue in state["pr_level_issues"]
+        ]
+        for result in state["analysis_results"]:
+            candidates.extend(
+                (result["file_path"], issue) for issue in result["issues"]
+            )
+
+        digest = build_diff_digest(state["files_data"])
+        candidate_lines = "\n".join(
+            f"[{index}] {path} line {issue.get('line', 0)} "
+            f"({issue.get('severity', 'low')} {issue.get('type', '')}): "
+            f"{issue.get('description', '')}"
+            for index, (path, issue) in enumerate(candidates)
+        )
+        prompt = (
+            "Review this change-set as a whole.\n\n"
+            "**All changes (unified diffs, largest files may be truncated):**\n"
+            f"{digest}\n\n"
+            "**Candidate issues found so far (numbered):**\n"
+            f"{candidate_lines or '(no candidate issues)'}\n\n"
+            "1. Report additional cross-file issues the per-file passes "
+            "missed: signature changes whose callers were not updated, "
+            "changed-X-forgot-Y drift, the same concern handled "
+            "inconsistently across files.\n"
+            "2. List the indexes of candidate issues that report the same "
+            "underlying problem as another candidate — keep the "
+            "best-phrased one and list only the redundant duplicates."
+        )
+        messages: List[Dict[str, Any]] = [
+            {
+                "role": "system",
+                "content": (
+                    "You are a senior code reviewer checking a change-set "
+                    "for cross-file consistency and duplicate findings. "
+                    "Respond only with the structured JSON as requested."
+                ),
+            },
+            {"role": "user", "content": prompt},
+        ]
+        review: ConsistencyReview = await llm_service.structured(
+            messages, ConsistencyReview, tier="consistency"
+        )
+
+        drops = set()
+        for index in review.duplicate_indexes:
+            if 0 <= index < len(candidates):
+                path, issue = candidates[index]
+                logger.info(
+                    f"Consistency dropped duplicate [{index}] in {path}: "
+                    f"{issue.get('description', '')}"
+                )
+                drops.add(index)
+            else:
+                logger.warning(
+                    f"Consistency returned out-of-range duplicate index "
+                    f"{index} (of {len(candidates)} candidates); ignoring."
+                )
+
+        kept = [
+            (path, issue)
+            for index, (path, issue) in enumerate(candidates)
+            if index not in drops
+        ]
+        state["pr_level_issues"] = [
+            issue for path, issue in kept if path == PR_PSEUDO_FILE
+        ]
+        per_file: Dict[str, List[Dict[str, Any]]] = {
+            result["file_path"]: [] for result in state["analysis_results"]
+        }
+        for path, issue in kept:
+            if path != PR_PSEUDO_FILE:
+                per_file[path].append(issue)
+        for cross in review.cross_file_issues:
+            data = cross.model_dump()
+            path = data.pop("file_path")
+            per_file.setdefault(path, []).append(data)
+        state["analysis_results"] = [
+            {"file_path": path, "issues": issues}
+            for path, issues in per_file.items()
+        ]
+        logger.info(
+            f"Consistency pass dropped {len(drops)} duplicate(s) and added "
+            f"{len(review.cross_file_issues)} cross-file issue(s)."
+        )
+        return state
+
+    # Only these severities are worth an adversarial verification call;
+    # questions and low-severity findings skip it (cost control).
+    _VERIFY_SEVERITIES = ("medium", "high", "critical")
+
+    async def verify_node(
+        self, state: AIAnalysisState, max_concurrency: Optional[int] = None
+    ) -> AIAnalysisState:
+        """Adversarially verify every non-question issue of medium+ severity.
+
+        Each finding gets one structured call told to REFUTE it against the
+        actual code (tools enabled when a workspace exists, defaulting to
+        refuted when evidence is missing). Refuted issues are dropped with
+        the model's reason logged; survivors get `verified=True` and the
+        verdict's confidence. Bounded by the same semaphore as analysis;
+        a provider failure fails the run.
+        """
+        if max_concurrency is None:
+            max_concurrency = get_settings().agent.max_concurrent_analyses
+        semaphore = asyncio.Semaphore(max_concurrency)
+        llm_service = state["llm_service"]
+        workspace = state.get("workspace")
+        files_by_path = {f.get("filename"): f for f in state["files_data"]}
+
+        def needs_verification(issue: Dict[str, Any]) -> bool:
+            return (
+                not issue.get("is_question")
+                and issue.get("severity", "low") in self._VERIFY_SEVERITIES
+            )
+
+        async def verify_one(
+            file_path: str, issue: Dict[str, Any]
+        ) -> Optional[Dict[str, Any]]:
+            patch = (files_by_path.get(file_path) or {}).get("patch") or (
+                "(no patch available)"
+            )
+            prompt = (
+                "A reviewer reported this finding:\n"
+                f"File: {file_path}\n"
+                f"Line: {issue.get('line', 0)}\n"
+                f"Severity: {issue.get('severity', '')}, "
+                f"type: {issue.get('type', '')}\n"
+                f"Finding: {issue.get('description', '')}\n"
+                f"Suggested fix: {issue.get('suggestion', '')}\n\n"
+                f"**The change (unified diff for `{file_path}`):**\n"
+                f"```diff\n{patch}\n```\n\n"
+                "Try to REFUTE this finding against the actual code. "
+                "Default to refuted when evidence is missing."
+            )
+            system_content = (
+                "You are an adversarial verifier of code review findings. "
+                "Your job is to refute the finding, not to defend it; only "
+                "findings backed by concrete evidence in the code survive. "
+                "Respond only with the structured JSON as requested."
+            )
+            if workspace is not None:
+                system_content += (
+                    " You have grep, read_file, read_base, and kb_search "
+                    "tools over the repository checkout — check the actual "
+                    "code before deciding."
+                )
+            messages: List[Dict[str, Any]] = [
+                {"role": "system", "content": system_content},
+                {"role": "user", "content": prompt},
+            ]
+            async with semaphore:
+                if workspace is not None:
+                    max_rounds = get_settings().agent.max_tool_rounds
+                    model = llm_service.config.model_for("verify")
+                    messages = await llm_service._investigate(
+                        messages, model, ToolContext(workspace=workspace), max_rounds
+                    )
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                "Investigation complete. Now produce your "
+                                "final verdict as the structured result."
+                            ),
+                        }
+                    )
+                verdict: VerifiedIssue = await llm_service.structured(
+                    messages, VerifiedIssue, tier="verify"
+                )
+            if verdict.refuted:
+                logger.info(
+                    f"Verify refuted {file_path} line {issue.get('line', 0)} "
+                    f"({issue.get('description', '')!r}): {verdict.reason}"
+                )
+                return None
+            return {**issue, "verified": True, "confidence": verdict.confidence}
+
+        tasks = []  # (result_index, issue_index, coroutine)
+        for result_index, result in enumerate(state["analysis_results"]):
+            for issue_index, issue in enumerate(result["issues"]):
+                if needs_verification(issue):
+                    tasks.append(
+                        (
+                            result_index,
+                            issue_index,
+                            verify_one(result["file_path"], issue),
+                        )
+                    )
+        logger.info(f"Adversarial verify: {len(tasks)} finding(s) to check.")
+        verdicts = await asyncio.gather(*(coro for _, _, coro in tasks))
+
+        replacements = {
+            (result_index, issue_index): verdict
+            for (result_index, issue_index, _), verdict in zip(tasks, verdicts)
+        }
+        for result_index, result in enumerate(state["analysis_results"]):
+            result["issues"] = [
+                replacements.get((result_index, issue_index), issue)
+                for issue_index, issue in enumerate(result["issues"])
+                if replacements.get((result_index, issue_index), issue) is not None
+            ]
         return state
 
     async def synthesize_report_node(self, state: AIAnalysisState) -> AIAnalysisState:
