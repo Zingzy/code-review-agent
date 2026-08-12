@@ -4,6 +4,7 @@ import pytest
 
 from app.agents.tools.workspace_tools import (
     TOOL_DEFINITIONS,
+    ToolContext,
     execute_tool,
     grep,
     read_file,
@@ -21,6 +22,11 @@ def ws(tmp_path):
     return Workspace(root=str(tmp_path), head_dir=str(head), base_dir=str(base))
 
 
+@pytest.fixture
+def ctx(ws):
+    return ToolContext(workspace=ws)
+
+
 def test_grep_finds_matches_with_lines(ws):
     out = grep(ws, "handler")
     assert "app.py" in out and "util.py" in out
@@ -36,8 +42,9 @@ def test_read_file_numbers_lines_and_slices(ws):
     assert "2" in out and "return 42" in out and "def handler" not in out
 
 
-def test_read_base_reads_old_version(ws):
-    out = execute_tool(ws, "read_base", {"path": "app.py"})
+@pytest.mark.asyncio
+async def test_read_base_reads_old_version(ctx):
+    out = await execute_tool(ctx, "read_base", {"path": "app.py"})
     assert "return 41" in out
 
 
@@ -46,10 +53,17 @@ def test_path_escape_is_blocked(ws):
     assert "invalid path" in out.lower()
 
 
-def test_execute_tool_unknown_name(ws):
-    assert "unknown tool" in execute_tool(ws, "rm_rf", {}).lower()
+@pytest.mark.asyncio
+async def test_execute_tool_unknown_name(ctx):
+    assert "unknown tool" in (await execute_tool(ctx, "rm_rf", {})).lower()
+
+
+@pytest.mark.asyncio
+async def test_execute_tool_bad_arguments_reported_as_text(ctx):
+    out = await execute_tool(ctx, "read_file", {"nope": "x"})
+    assert "bad arguments" in out.lower()
 
 
 def test_tool_definitions_are_openai_format():
     names = {t["function"]["name"] for t in TOOL_DEFINITIONS}
-    assert names == {"grep", "read_file", "read_base"}
+    assert names == {"grep", "read_file", "read_base", "kb_search"}

@@ -12,7 +12,11 @@ import instructor
 import litellm
 from pydantic import BaseModel, Field, field_validator
 
-from app.agents.tools.workspace_tools import TOOL_DEFINITIONS, execute_tool
+from app.agents.tools.workspace_tools import (
+    TOOL_DEFINITIONS,
+    ToolContext,
+    execute_tool,
+)
 from app.config.settings import get_settings
 from app.models.database import IssueType, IssueSeverity
 from app.services.workspace import Workspace
@@ -139,7 +143,7 @@ class LLMService:
             if workspace is not None:
                 max_rounds = get_settings().agent.max_tool_rounds
                 messages = await self._investigate(
-                    messages, model, workspace, max_rounds
+                    messages, model, ToolContext(workspace=workspace), max_rounds
                 )
                 messages.append(
                     {
@@ -201,7 +205,7 @@ class LLMService:
         self,
         messages: List[Dict[str, Any]],
         model: str,
-        workspace: Workspace,
+        tool_context: ToolContext,
         max_rounds: int,
     ) -> List[Dict[str, Any]]:
         """Let the model gather evidence with read-only tools, bounded by
@@ -243,7 +247,9 @@ class LLMService:
                 except json.JSONDecodeError as e:
                     result = f"Invalid tool arguments: {e}"
                 else:
-                    result = execute_tool(workspace, call.function.name, arguments)
+                    result = await execute_tool(
+                        tool_context, call.function.name, arguments
+                    )
                 messages.append(
                     {"role": "tool", "tool_call_id": call.id, "content": result}
                 )
