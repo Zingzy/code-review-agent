@@ -1,0 +1,8 @@
+# Golden set of merged, human-reviewed pull requests for the eval harness.
+#
+# Each entry names one merged PR that received substantive human review
+# (>= 3 substantive human comments, Python-dominant, <= 15 changed files).
+# `notes` records why the PR earned its place. Fixtures are frozen once via
+# `make eval-fetch` and committed under evals/fixtures/ so scoring never
+# depends on the live PRs.
+prs: []
