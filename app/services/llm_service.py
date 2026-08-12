@@ -6,6 +6,7 @@ including prompt formatting, API calls, and response parsing/validation.
 """
 
 import json
+import re
 from typing import Any, Dict, List, Optional
 
 import instructor
@@ -23,6 +24,31 @@ from app.models.database import IssueType, IssueSeverity
 from app.services.workspace import Workspace
 from app.utils.exceptions import LLMAnalysisError
 from app.utils.logger import logger
+
+
+_INVALID_X_ESCAPE = re.compile(r"\\x([0-9a-fA-F]{2})")
+
+
+def decode_stringified_json(v: Any) -> Any:
+    """Decode containers the provider double-encoded as JSON strings.
+
+    Anthropic tool calls sometimes serialize a nested list/dict field as a
+    JSON string, and those payloads can carry invalid ``\\xNN`` escapes
+    (e.g. ANSI codes quoted from reviewed source). Repair the escapes to
+    their ``\\u00NN`` equivalents and decode; anything still unparseable is
+    returned untouched so pydantic reports the real shape error.
+    """
+    if not isinstance(v, str):
+        return v
+    candidate = v.strip()
+    if not candidate or candidate[0] not in "[{":
+        return v
+    for attempt in (candidate, _INVALID_X_ESCAPE.sub(r"\\u00\1", candidate)):
+        try:
+            return json.loads(attempt, strict=False)
+        except json.JSONDecodeError:
+            continue
+    return v
 
 
 # Pydantic models for structured output from LLM
@@ -82,14 +108,7 @@ class AIAnalysisResult(BaseModel):
 
     @field_validator("issues", mode="before")
     def parse_stringified_list(cls, v):
-        # Anthropic tool calls occasionally double-encode nested arrays as
-        # JSON strings; decode instead of failing the whole review.
-        if isinstance(v, str):
-            try:
-                return json.loads(v)
-            except json.JSONDecodeError:
-                return v  # let pydantic report the real shape error
-        return v
+        return decode_stringified_json(v)
 
 
 class LLMService:

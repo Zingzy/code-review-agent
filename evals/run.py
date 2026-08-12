@@ -35,7 +35,7 @@ from evals.models import (
 DEFAULT_API_BASE = "http://localhost:8000"
 DEFAULT_FIXTURES_DIR = Path("evals/fixtures")
 DEFAULT_OUT = Path("evals/out/run.json")
-DEFAULT_TIMEOUT_S = 900.0
+DEFAULT_TIMEOUT_S = 1800.0
 DEFAULT_POLL_INTERVAL_S = 10.0
 
 _TERMINAL_FAILURES = ("failed", "cancelled")

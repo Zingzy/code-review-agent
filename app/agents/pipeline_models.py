@@ -5,27 +5,13 @@ Each pipeline stage that calls `LLMService.structured()` gets its response
 validated against one of these models.
 """
 
-import json
-from typing import Annotated, Any, Dict, List, Optional
+from typing import Annotated, Dict, List, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.services.llm_service import AIAnalysisIssue
+from app.services.llm_service import AIAnalysisIssue, decode_stringified_json
 
-
-def _decode_stringified(v: Any) -> Any:
-    """Decode containers the provider double-encoded as JSON strings.
-
-    Anthropic tool calls occasionally serialize a nested list/dict field as
-    a JSON string; decode it rather than failing the whole stage. Invalid
-    JSON is returned untouched so pydantic reports the real shape error.
-    """
-    if isinstance(v, str):
-        try:
-            return json.loads(v)
-        except json.JSONDecodeError:
-            return v
-    return v
+_decode_stringified = decode_stringified_json
 
 
 class ReviewBrief(BaseModel):

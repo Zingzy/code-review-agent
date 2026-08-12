@@ -122,3 +122,14 @@ def test_analysis_result_decodes_stringified_issues():
     result = AIAnalysisResult(issues=payload)
     assert len(result.issues) == 1
     assert result.issues[0].line == 3
+
+
+def test_analysis_result_repairs_invalid_x_escapes():
+    """Double-encoded payloads quoting ANSI codes carry invalid x-escapes."""
+    payload = (
+        '[{"type": "bug", "severity": "low", "line": 9,'
+        ' "description": "uses \\x1b[0m reset", "suggestion": "quote it"}]'
+    )
+    result = AIAnalysisResult(issues=payload)
+    assert len(result.issues) == 1
+    assert "[0m" in result.issues[0].description
