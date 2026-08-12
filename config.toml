@@ -38,6 +38,16 @@ enabled = true
 root_dir = "/tmp/code-review-workspaces"
 fetch_depth = 50
 
+[kb]
+enabled = true
+# LiteLLM embedding model string, e.g. "openai/text-embedding-3-small".
+# Left unset, kb_search falls back to full-text search only (no vector ranker).
+# embedding_model = "openai/text-embedding-3-small"
+embedding_dim = 1536
+max_file_kb = 256
+search_top_k = 8
+profile_sample_files = 15
+
 [llm]
 # LiteLLM model strings: "<provider>/<model>". Keys come from .env only.
 model = "anthropic/claude-sonnet-5"

@@ -12,6 +12,11 @@ import os
 
 from app.tasks.celery_app import celery
 from app.services.github import GitHubService
+from app.services.kb.embeddings import embed_texts
+from app.services.kb.profile import generate_profile
+from app.services.kb.search import build_file_query, kb_search
+from app.services.kb.store import KBStore
+from app.services.llm_service import LLMService
 from app.services.workspace import WorkspaceManager
 from app.utils.language_detection import LanguageDetector
 from app.config.database import get_database_manager
@@ -170,6 +175,77 @@ async def save_analysis_results(
     except Exception as e:
         logger.error(f"Failed to save analysis results: {e}")
         raise
+
+
+async def prepare_kb_context(
+    files_for_analysis: List[Dict[str, Any]],
+    repo_url: str,
+    root_dir: str,
+    head_sha: str,
+) -> Optional[Dict[str, Any]]:
+    """Index the repo into the KB, ensure a convention profile, and attach
+    per-file kb_hits to files_for_analysis.
+
+    Returns the profile dict (or None). Every stage degrades independently
+    with a warning — a KB failure never fails the review.
+    """
+    settings = get_settings()
+    if not settings.kb.enabled:
+        return None
+
+    try:
+        store = KBStore()
+        kb_repo = await store.ensure_indexed(
+            repo_url, root_dir, head_sha, settings.kb
+        )
+        if kb_repo is None:
+            return None
+    except Exception as e:
+        logger.warning(f"KB indexing unavailable, reviewing without KB: {e}")
+        return None
+
+    profile = None
+    try:
+        profile = await store.get_profile(repo_url)
+        if profile is None:
+            profile = await generate_profile(
+                LLMService(), root_dir, settings.kb.profile_sample_files
+            )
+            await store.save_profile(repo_url, profile)
+    except Exception as e:
+        logger.warning(f"KB profile unavailable, continuing without it: {e}")
+        profile = None
+
+    try:
+        db_manager = get_database_manager()
+        if not db_manager._initialized:
+            db_manager.initialize()
+        async with db_manager.get_session() as session:
+            for file_data in files_for_analysis:
+                query = build_file_query(
+                    file_data.get("filename", ""), file_data.get("patch")
+                )
+                query_embedding = None
+                if settings.kb.embedding_model:
+                    vectors = await embed_texts(
+                        [query],
+                        settings.kb.embedding_model,
+                        settings.kb.embedding_dim,
+                    )
+                    query_embedding = vectors[0] if vectors else None
+                file_data["kb_hits"] = await kb_search(
+                    session,
+                    kb_repo.id,
+                    query,
+                    k=settings.kb.search_top_k,
+                    query_embedding=query_embedding,
+                )
+    except Exception as e:
+        logger.warning(
+            f"KB search unavailable, continuing without retrieved context: {e}"
+        )
+
+    return profile
 
 
 @celery.task(bind=True)
@@ -376,6 +452,20 @@ def analyze_pr_task(
             except WorkspaceError as e:
                 logger.warning(f"Workspace unavailable, reviewing without tools: {e}")
 
+        # Push-mode KB injection: index the head worktree, then attach the
+        # repo profile and per-file retrieved context. Degrades to a KB-less
+        # review on any failure (prepare_kb_context never raises).
+        repo_context = None
+        if workspace is not None:
+            repo_context = run_async_in_celery(
+                prepare_kb_context(
+                    files_for_analysis,
+                    f"https://github.com/{pr_metadata['base']['repo']}",
+                    workspace.head_dir,
+                    head_sha,
+                )
+            )
+
         # Run LangGraph analysis
         run_async_in_celery(
             update_task_status(
@@ -396,7 +486,10 @@ def analyze_pr_task(
         try:
             analysis_results = run_async_in_celery(
                 langgraph_analyzer.analyze_pr(
-                    pr_metadata, files_for_analysis, workspace=workspace
+                    pr_metadata,
+                    files_for_analysis,
+                    workspace=workspace,
+                    repo_context=repo_context,
                 )
             )
 

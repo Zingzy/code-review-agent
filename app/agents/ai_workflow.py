@@ -36,6 +36,7 @@ class AIAnalysisState(TypedDict):
     final_summary: Dict[str, Any]
     llm_service: LLMService
     workspace: Optional[Workspace]
+    repo_context: Optional[Dict[str, Any]]
 
 
 def compute_quality_score(
@@ -83,6 +84,7 @@ class AIWorkflow:
         pr_data: Dict[str, Any],
         files_data: List[Dict[str, Any]],
         workspace: Optional[Workspace] = None,
+        repo_context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Run the intelligent analysis workflow.
@@ -97,6 +99,7 @@ class AIWorkflow:
             "final_summary": {},
             "llm_service": llm_service,
             "workspace": workspace,
+            "repo_context": repo_context,
         }
         final_state = await self.graph.ainvoke(initial_state)
         return self._format_output(final_state)
@@ -132,6 +135,7 @@ class AIWorkflow:
         files_by_path = {f.get("filename"): f for f in state["files_data"]}
         llm_service = state["llm_service"]
         workspace = state.get("workspace")
+        repo_context = state.get("repo_context")
         pr_context = {
             "title": state["pr_data"].get("title", ""),
             "body": state["pr_data"].get("body", ""),
@@ -151,6 +155,8 @@ class AIWorkflow:
                     patch=file_data.get("patch"),
                     pr_context=pr_context,
                     workspace=workspace,
+                    repo_context=repo_context,
+                    kb_hits=file_data.get("kb_hits"),
                 )
             return {"file_path": file_path, "issues": issues}
 
