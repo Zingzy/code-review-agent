@@ -7,8 +7,9 @@ on the PR — or another finding from the same run — may reach posting.
 Pure functions only; every drop is logged with its reason.
 """
 
+import re
 from difflib import SequenceMatcher
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from app.utils.logger import logger
 
@@ -112,4 +113,144 @@ def _duplicates_kept_finding(
     return False
 
 
-__all__ = ["filter_postable"]
+# Unified-diff hunk header: "@@ -old_start[,count] +new_start[,count] @@".
+_HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+def patch_changed_lines(patch: Optional[str]) -> Set[int]:
+    """RIGHT-side (new file) line numbers a unified diff actually changed.
+
+    Walks each `@@` hunk tracking the new-file line counter: added lines
+    are changed, context lines advance the counter, deletions and the
+    `\\ No newline` marker do not. GitHub only accepts inline review
+    comments on these lines. No patch means no valid positions.
+    """
+    if not patch:
+        return set()
+    changed: Set[int] = set()
+    new_line: Optional[int] = None
+    for raw in patch.splitlines():
+        match = _HUNK_HEADER.match(raw)
+        if match:
+            new_line = int(match.group(1))
+            continue
+        if new_line is None:
+            continue
+        if raw.startswith("+"):
+            changed.add(new_line)
+            new_line += 1
+        elif raw.startswith("-") or raw.startswith("\\"):
+            continue
+        else:
+            new_line += 1
+    return changed
+
+
+def build_inline_comments(
+    postable: List[Dict[str, Any]],
+    patches: Dict[str, Optional[str]],
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Split postable findings into inline comments and summary overflow.
+
+    A finding becomes an inline comment only when its line is one the
+    file's patch actually changed; everything else (lines outside the
+    hunks, files without a patch) folds into the summary body instead of
+    being posted at an invalid position.
+
+    Returns:
+        (inline, overflow): inline entries are `{path, line, body}` dicts
+        ready for `GitHubService.post_review`; overflow entries are the
+        original findings.
+    """
+    inline: List[Dict[str, Any]] = []
+    overflow: List[Dict[str, Any]] = []
+    for issue in postable:
+        path = issue.get("file_path")
+        line = issue.get("line")
+        if line in patch_changed_lines(patches.get(path)):
+            inline.append(
+                {"path": path, "line": line, "body": _format_finding(issue)}
+            )
+        else:
+            logger.info(
+                f"Finding at {path} line {line} is outside the diff's "
+                "changed lines; folding into the review summary."
+            )
+            overflow.append(issue)
+    return inline, overflow
+
+
+def _format_finding(issue: Dict[str, Any]) -> str:
+    """One finding as a plain review-comment body (no tool branding)."""
+    severity = str(issue.get("severity", "")).capitalize()
+    issue_type = str(issue.get("type", "")).replace("_", " ")
+    body = f"**{severity} ({issue_type}):** {issue.get('description', '')}"
+    if issue.get("suggestion"):
+        body += f"\n\nSuggested fix: {issue['suggestion']}"
+    return body
+
+
+def build_summary_body(
+    summary: Dict[str, Any],
+    overflow: List[Dict[str, Any]],
+    inline_count: int,
+) -> str:
+    """The review's summary comment: overall assessment, counts, findings
+    that could not be placed inline, and questions to the author.
+
+    Contains no tool names or branding of any kind — it reads as a plain
+    code review.
+    """
+    parts = ["## Review summary"]
+
+    overall = summary.get("overall_summary")
+    if overall:
+        parts.append(str(overall))
+
+    total = summary.get("total_issues", 0)
+    counts_line = (
+        f"**Findings:** {total} total, {inline_count} posted inline."
+    )
+    severity_breakdown = summary.get("severity_breakdown") or {}
+    breakdown = ", ".join(
+        f"{count} {name}"
+        for name, count in severity_breakdown.items()
+        if count
+    )
+    if breakdown:
+        counts_line += f" Severity: {breakdown}."
+    parts.append(counts_line)
+
+    if overflow:
+        bullets = "\n".join(
+            f"- `{issue.get('file_path')}` line {issue.get('line')}: "
+            f"{issue.get('description', '')}"
+            + (
+                f" Suggested fix: {issue['suggestion']}"
+                if issue.get("suggestion")
+                else ""
+            )
+            for issue in overflow
+        )
+        parts.append(
+            "### Findings outside the changed lines\n"
+            "These findings could not be attached to a changed line:\n"
+            f"{bullets}"
+        )
+
+    questions = summary.get("questions_to_author") or []
+    if questions:
+        bullets = "\n".join(
+            f"- {question.get('description', '')}" for question in questions
+        )
+        parts.append(f"### Questions to the author\n{bullets}")
+
+    return "\n\n".join(parts)
+
+
+__all__ = [
+    "build_inline_comments",
+    "build_summary_body",
+    "filter_postable",
+    "patch_changed_lines",
+]

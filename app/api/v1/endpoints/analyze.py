@@ -72,6 +72,7 @@ async def submit_pr_analysis(
             request.repo_url,
             request.pr_number,
             request.github_token,
+            request.post_comments,
         )
 
         # Update task with Celery task ID

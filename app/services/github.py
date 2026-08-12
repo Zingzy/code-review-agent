@@ -405,6 +405,60 @@ class GitHubService:
                 details={"repo_url": repo_url, "pr_number": pr_number},
             )
 
+    def post_review(
+        self,
+        repo_url: str,
+        pr_number: int,
+        summary_md: str,
+        inline_comments: List[Dict[str, Any]],
+    ) -> None:
+        """
+        Post one review on a pull request: a summary body plus inline
+        comments anchored to changed lines on the RIGHT (new) side.
+
+        Callers are responsible for only passing patch-valid positions
+        (see `app.services.comment_filter`); GitHub rejects the whole
+        review otherwise.
+
+        Args:
+            repo_url: GitHub repository URL
+            pr_number: Pull request number
+            summary_md: Markdown body for the review summary
+            inline_comments: Dicts with keys: path, line, body
+        """
+        try:
+            pull_request = self.get_pull_request(repo_url, pr_number)
+
+            review_comments = [
+                {
+                    "path": comment["path"],
+                    "line": comment["line"],
+                    "side": "RIGHT",
+                    "body": comment["body"],
+                }
+                for comment in inline_comments
+            ]
+            pull_request.create_review(
+                body=summary_md, event="COMMENT", comments=review_comments
+            )
+
+            logger.info(
+                f"Posted review on PR #{pr_number} with "
+                f"{len(review_comments)} inline comment(s)"
+            )
+
+        except GithubException as e:
+            self._handle_github_exception(
+                e, f"posting review on PR #{pr_number} to {repo_url}"
+            )
+        except (InvalidRepositoryException, GitHubAPIException):
+            raise
+        except Exception as e:
+            raise GitHubAPIException(
+                f"Failed to post review on PR #{pr_number}: {str(e)}",
+                details={"repo_url": repo_url, "pr_number": pr_number},
+            )
+
     def get_pull_request_metadata(
         self, repo_url: str, pr_number: int
     ) -> Dict[str, Any]:

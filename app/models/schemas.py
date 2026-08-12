@@ -23,6 +23,13 @@ class AnalysisRequest(BaseModel):
     github_token: Optional[str] = Field(
         None, description="Optional GitHub token for private repos"
     )
+    post_comments: bool = Field(
+        False,
+        description=(
+            "Post the verified findings back to the PR as a review. "
+            "Also requires the [github] post_comments config switch."
+        ),
+    )
 
     @field_validator("repo_url")
     @classmethod

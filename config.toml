@@ -32,6 +32,9 @@ timeout = 30
 max_retries = 3
 max_files_per_pr = 50
 max_file_size_kb = 1024  # 1MB
+# Master switch for posting review comments back to PRs; each analyze
+# request must also opt in with its own post_comments flag.
+post_comments = false
 
 [workspace]
 enabled = true
