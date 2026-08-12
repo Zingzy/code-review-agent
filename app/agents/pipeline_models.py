@@ -5,7 +5,7 @@ Each pipeline stage that calls `LLMService.structured()` gets its response
 validated against one of these models.
 """
 
-from typing import Annotated, Dict, List
+from typing import Annotated, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -118,6 +118,21 @@ class VerifiedIssue(BaseModel):
         ge=0.0,
         le=1.0,
         description="Confidence in this verdict, 0 to 1.",
+    )
+    should_report: bool = Field(
+        True,
+        description=(
+            "False when the finding holds but should not be posted to the "
+            "PR — e.g. a comment already on the PR raises the same point."
+        ),
+    )
+    skip_reason: Optional[str] = Field(
+        None,
+        description=(
+            "Why the finding should not be posted: duplicate, nitpick, "
+            "out_of_scope, or low_confidence. None when should_report is "
+            "true."
+        ),
     )
 
 

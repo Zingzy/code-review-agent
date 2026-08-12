@@ -44,6 +44,17 @@ class AIAnalysisIssue(BaseModel):
     verified: bool = Field(
         False, description="True once the finding survived adversarial verification."
     )
+    should_report: bool = Field(
+        True,
+        description="False when this finding should not be posted to the PR.",
+    )
+    skip_reason: Optional[str] = Field(
+        None,
+        description=(
+            "Why the finding is not posted: duplicate, nitpick, "
+            "out_of_scope, or low_confidence."
+        ),
+    )
 
     @field_validator("type", mode="before")
     def validate_issue_type(cls, v):

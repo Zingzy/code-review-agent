@@ -59,6 +59,7 @@ class AIAnalysisState(TypedDict):
     repo_context: Optional[Dict[str, Any]]
     brief: Optional[ReviewBrief]
     pr_level_issues: List[Dict[str, Any]]
+    existing_comments: List[Dict[str, Any]]
 
 
 def build_diff_digest(
@@ -97,6 +98,32 @@ def _fit_to_cap(sizes: List[int], cap: int) -> List[int]:
         remaining -= budgets[index]
         left -= 1
     return budgets
+
+
+def render_existing_comments_digest(
+    existing_comments: List[Dict[str, Any]],
+) -> str:
+    """Render comments already on the PR as a do-not-re-report digest.
+
+    Comments from other review tools (Sourcery, Copilot, ...) are framed
+    as equally valid prior findings — a finding a bot already raised is
+    just as much a duplicate as one a human raised. Returns "" when there
+    is nothing on the PR yet.
+    """
+    if not existing_comments:
+        return ""
+    lines = []
+    for comment in existing_comments:
+        path = comment.get("path")
+        location = f"{path} line {comment.get('line')}" if path else "PR-level"
+        author = comment.get("author") or "unknown"
+        lines.append(f"- [{location}] {author}: {comment.get('body', '')}")
+    return (
+        "**Already raised on this PR — do not re-report:**\n"
+        "Comments below come from humans and from other review tools; "
+        "treat them all as equally valid prior findings.\n"
+        + "\n".join(lines)
+    )
 
 
 def compute_quality_score(
@@ -153,6 +180,7 @@ class AIWorkflow:
         files_data: List[Dict[str, Any]],
         workspace: Optional[Workspace] = None,
         repo_context: Optional[Dict[str, Any]] = None,
+        existing_comments: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """
         Run the intelligent analysis workflow.
@@ -170,6 +198,7 @@ class AIWorkflow:
             "repo_context": repo_context,
             "brief": None,
             "pr_level_issues": [],
+            "existing_comments": existing_comments or [],
         }
         final_state = await self.graph.ainvoke(initial_state)
         return self._format_output(final_state)
@@ -516,8 +545,11 @@ class AIWorkflow:
         actual code (tools enabled when a workspace exists, defaulting to
         refuted when evidence is missing). Refuted issues are dropped with
         the model's reason logged; survivors get `verified=True` and the
-        verdict's confidence. Bounded by the same semaphore as analysis;
-        a provider failure fails the run.
+        verdict's confidence. When comments already exist on the PR, the
+        verdict also judges the finding against them: a genuine finding an
+        existing comment covers survives with `should_report=False` and a
+        `skip_reason` instead of being posted again. Bounded by the same
+        semaphore as analysis; a provider failure fails the run.
         """
         if max_concurrency is None:
             max_concurrency = get_settings().agent.max_concurrent_analyses
@@ -527,6 +559,9 @@ class AIWorkflow:
         files_by_path = {f.get("filename"): f for f in state["files_data"]}
         system_content = llm_service._system_prompt(
             "verify", has_tools=workspace is not None
+        )
+        comments_digest = render_existing_comments_digest(
+            state.get("existing_comments") or []
         )
 
         def needs_verification(issue: Dict[str, Any]) -> bool:
@@ -554,6 +589,14 @@ class AIWorkflow:
                 "Try to REFUTE this finding against the actual code. "
                 "Default to refuted when evidence is missing."
             )
+            if comments_digest:
+                prompt += (
+                    f"\n\n{comments_digest}\n\n"
+                    "If the finding holds but one of the comments above "
+                    "already raises the same point, do NOT refute it — "
+                    "instead set should_report=false with skip_reason "
+                    "'duplicate'."
+                )
             messages: List[Dict[str, Any]] = [
                 {"role": "system", "content": system_content},
                 {"role": "user", "content": prompt},
@@ -583,7 +626,19 @@ class AIWorkflow:
                     f"({issue.get('description', '')!r}): {verdict.reason}"
                 )
                 return None
-            return {**issue, "verified": True, "confidence": verdict.confidence}
+            if not verdict.should_report:
+                logger.info(
+                    f"Verify marked {file_path} line {issue.get('line', 0)} "
+                    f"as not reportable ({verdict.skip_reason}): "
+                    f"{verdict.reason}"
+                )
+            return {
+                **issue,
+                "verified": True,
+                "confidence": verdict.confidence,
+                "should_report": verdict.should_report,
+                "skip_reason": verdict.skip_reason,
+            }
 
         tasks = []  # (result_index, issue_index, coroutine)
         for result_index, result in enumerate(state["analysis_results"]):
@@ -716,9 +771,19 @@ class AIWorkflow:
                 f"PR intent: {brief.intent}\n"
                 f"Change summary: {brief.change_summary}\n\n"
             )
+        comments_digest = render_existing_comments_digest(
+            state.get("existing_comments") or []
+        )
+        comments_block = ""
+        if comments_digest:
+            comments_block = (
+                f"{comments_digest}\n"
+                "Do not restate points those comments already make.\n\n"
+            )
         prompt = (
             "Write the overall summary for this code review.\n\n"
             f"{brief_block}"
+            f"{comments_block}"
             "**Surviving findings (highest severity first):**\n"
             f"{finding_lines or '(no findings survived review)'}\n\n"
             f"There are also {question_count} question(s) to the author, "

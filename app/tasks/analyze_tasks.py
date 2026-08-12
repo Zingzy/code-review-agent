@@ -248,6 +248,24 @@ async def prepare_kb_context(
     return profile
 
 
+def fetch_existing_comments(
+    github_service: GitHubService, repo_url: str, pr_number: int
+) -> List[Dict[str, Any]]:
+    """Best-effort fetch of comments already on the PR.
+
+    A failure here means reviewing without duplicate awareness — a warning,
+    never a failed review.
+    """
+    try:
+        return github_service.get_existing_review_comments(repo_url, pr_number)
+    except Exception as e:
+        logger.warning(
+            f"Could not fetch existing comments for PR #{pr_number}, "
+            f"reviewing without duplicate awareness: {e}"
+        )
+        return []
+
+
 @celery.task(bind=True)
 def analyze_pr_task(
     self, task_id: str, repo_url: str, pr_number: int, github_token: str = None
@@ -339,6 +357,12 @@ def analyze_pr_task(
         )
 
         logger.info(f"Found {file_count} files to analyze")
+
+        # Comments already on the PR (humans and other tools) feed the
+        # duplicate-awareness layers; fetched best-effort.
+        existing_comments = fetch_existing_comments(
+            github_service, repo_url, pr_number
+        )
 
         if file_count == 0:
             run_async_in_celery(
@@ -490,6 +514,7 @@ def analyze_pr_task(
                     files_for_analysis,
                     workspace=workspace,
                     repo_context=repo_context,
+                    existing_comments=existing_comments,
                 )
             )
 
