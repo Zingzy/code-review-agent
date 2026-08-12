@@ -76,6 +76,24 @@ class WorkspaceConfig(BaseModel):
     fetch_depth: int = 50
 
 
+class SandboxConfig(BaseModel):
+    """Execution sandbox for commands run over PR checkouts.
+
+    provider: "local" (hardened subprocess, env scrubbed to an allowlist)
+    or "sandboxes" (cloud microVM via the cased/sandboxes SDK).
+    sandboxes_provider: backend passed to the SDK when provider="sandboxes"
+    (e.g. "e2b", "modal", "daytona").
+    strict: when True, refuse to fall back to local execution if the cloud
+    executor is unavailable — the multi-tenant posture.
+    command_timeout: per-command wall-clock cap in seconds.
+    """
+
+    provider: str = "local"
+    sandboxes_provider: str = "e2b"
+    strict: bool = False
+    command_timeout: int = 30
+
+
 class KBConfig(BaseModel):
     """Per-repo knowledge-base configuration.
 
@@ -162,6 +180,7 @@ class Settings(BaseModel):
     celery: CeleryConfig
     github: GitHubConfig
     workspace: WorkspaceConfig
+    sandbox: SandboxConfig = SandboxConfig()
     kb: KBConfig
     llm: LLMConfig
     agent: AgentConfig
@@ -202,6 +221,7 @@ def load_config() -> Settings:
         celery=CeleryConfig(**config_data.get("celery", {})),
         github=GitHubConfig(**config_data.get("github", {})),
         workspace=WorkspaceConfig(**config_data.get("workspace", {})),
+        sandbox=SandboxConfig(**config_data.get("sandbox", {})),
         kb=KBConfig(**config_data.get("kb", {})),
         llm=LLMConfig(**config_data.get("llm", {})),
         agent=AgentConfig(**config_data.get("agent", {})),
