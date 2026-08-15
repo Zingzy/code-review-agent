@@ -41,6 +41,20 @@ enabled = true
 root_dir = "/tmp/code-review-workspaces"
 fetch_depth = 50
 
+[sandbox]
+# Where commands over PR checkouts execute.
+# "local"     = hardened subprocess: env scrubbed to PATH/HOME/LANG/LC_ALL,
+#               timeout-capped, argv lists only (no shell).
+# "sandboxes" = cloud microVM via the cased/sandboxes SDK; the backend below
+#               is passed through and needs its own key in .env (e.g. E2B_API_KEY).
+provider = "local"
+sandboxes_provider = "e2b"
+# strict = true refuses to fall back to local execution when the cloud
+# executor is unavailable (fail closed — the multi-tenant posture).
+strict = false
+# Per-command wall-clock timeout in seconds.
+command_timeout = 30
+
 [kb]
 enabled = true
 # LiteLLM embedding model string, e.g. "openai/text-embedding-3-small".

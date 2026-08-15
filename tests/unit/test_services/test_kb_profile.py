@@ -17,9 +17,7 @@ PROFILE = RepoProfile(
 
 
 def make_llm_service(structured=None):
-    return SimpleNamespace(
-        structured=structured or AsyncMock(return_value=PROFILE)
-    )
+    return SimpleNamespace(structured=structured or AsyncMock(return_value=PROFILE))
 
 
 def write_files(tmp_path, count=3, lines=5):
@@ -48,10 +46,7 @@ async def test_uses_profile_tier_and_repo_profile_model(tmp_path):
     kwargs = service.structured.await_args.kwargs
     call_args = service.structured.await_args.args
     assert kwargs.get("tier", None) == "profile" or "profile" in call_args
-    assert (
-        kwargs.get("response_model", None) is RepoProfile
-        or RepoProfile in call_args
-    )
+    assert kwargs.get("response_model", None) is RepoProfile or RepoProfile in call_args
 
 
 @pytest.mark.asyncio

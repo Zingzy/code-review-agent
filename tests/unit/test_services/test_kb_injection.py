@@ -145,9 +145,7 @@ class TestPrepareKBContext:
     @pytest.mark.asyncio
     async def test_unindexed_repo_returns_none(self, monkeypatch):
         monkeypatch.setattr(tasks_mod, "get_settings", lambda: kb_settings())
-        monkeypatch.setattr(
-            tasks_mod, "KBStore", lambda: make_store(kb_repo=None)
-        )
+        monkeypatch.setattr(tasks_mod, "KBStore", lambda: make_store(kb_repo=None))
 
         assert await prepare_kb_context([], "u", "/d", "sha") is None
 

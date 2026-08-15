@@ -26,6 +26,14 @@ class Workspace:
     base_dir: str
 
     def cleanup(self) -> None:
+        # Destroy any cloud sandboxes holding this checkout before the
+        # local files go (import here: workspace_tools imports both modules).
+        try:
+            from app.services.sandbox import release_workspace_sandboxes
+
+            release_workspace_sandboxes(self.root)
+        except Exception as e:  # noqa: BLE001 - rmtree must still run
+            logger.warning(f"Sandbox release for {self.root} failed: {e}")
         shutil.rmtree(self.root, ignore_errors=True)
         logger.debug(f"Workspace {self.root} removed")
 
@@ -63,19 +71,29 @@ class WorkspaceManager:
             self._fetch(repo_dir, "origin", base_sha, token)
             if head_repo_url and head_repo_url.rstrip("/") != repo_url.rstrip("/"):
                 self._git(
-                    repo_dir, "remote", "add", "head",
-                    self._authed(head_repo_url, token), token=token,
+                    repo_dir,
+                    "remote",
+                    "add",
+                    "head",
+                    self._authed(head_repo_url, token),
+                    token=token,
                 )
                 self._fetch(repo_dir, "head", head_sha, token)
             else:
                 self._fetch(repo_dir, "origin", head_sha, token)
-            self._git(repo_dir, "worktree", "add", "-q", str(head_dir), head_sha, token=token)
-            self._git(repo_dir, "worktree", "add", "-q", str(base_dir), base_sha, token=token)
+            self._git(
+                repo_dir, "worktree", "add", "-q", str(head_dir), head_sha, token=token
+            )
+            self._git(
+                repo_dir, "worktree", "add", "-q", str(base_dir), base_sha, token=token
+            )
         except WorkspaceError:
             shutil.rmtree(root, ignore_errors=True)
             raise
 
-        logger.info(f"Workspace ready at {root} (head {head_sha[:8]}, base {base_sha[:8]})")
+        logger.info(
+            f"Workspace ready at {root} (head {head_sha[:8]}, base {base_sha[:8]})"
+        )
         return Workspace(root=str(root), head_dir=str(head_dir), base_dir=str(base_dir))
 
     @staticmethod
@@ -84,13 +102,21 @@ class WorkspaceManager:
             return url.replace("https://", f"https://x-access-token:{token}@", 1)
         return url
 
-    def _fetch(self, repo_dir: Path, remote: str, sha: str, token: Optional[str]) -> None:
+    def _fetch(
+        self, repo_dir: Path, remote: str, sha: str, token: Optional[str]
+    ) -> None:
         """Fetch a SHA; fall back to fetching all refs for servers that
         don't allow arbitrary-SHA fetches (e.g. local file:// remotes)."""
         try:
             self._git(
-                repo_dir, "fetch", "-q", "--depth", str(self.fetch_depth),
-                remote, sha, token=token,
+                repo_dir,
+                "fetch",
+                "-q",
+                "--depth",
+                str(self.fetch_depth),
+                remote,
+                sha,
+                token=token,
             )
         except WorkspaceError:
             self._git(repo_dir, "fetch", "-q", remote, token=token)
@@ -99,7 +125,9 @@ class WorkspaceManager:
     def _git(repo_dir: Path, *args: str, token: Optional[str]) -> None:
         result = subprocess.run(
             ["git", "-C", str(repo_dir), *args],
-            capture_output=True, text=True, timeout=300,
+            capture_output=True,
+            text=True,
+            timeout=300,
         )
         if result.returncode != 0:
             cmd = _redact(" ".join(args), token)

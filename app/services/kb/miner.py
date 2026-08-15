@@ -23,7 +23,13 @@ WHY_PATTERN = re.compile(
 )
 
 # Instruction files for coding agents, checked relative to the repo root.
-AGENT_DOCS = ["AGENTS.md", "CLAUDE.md", ".cursor/rules", ".cursorrules", ".windsurfrules"]
+AGENT_DOCS = [
+    "AGENTS.md",
+    "CLAUDE.md",
+    ".cursor/rules",
+    ".cursorrules",
+    ".windsurfrules",
+]
 
 # Comments shorter than this are noise even when they match WHY_PATTERN.
 _MIN_CLAIM_CHARS = 20
@@ -88,9 +94,7 @@ def _split_sections(text: str) -> list[str]:
         if _HEADING.match(line):
             sections.append([])
         sections[-1].append(line)
-    return [
-        body for section in sections if (body := "\n".join(section).strip())
-    ]
+    return [body for section in sections if (body := "\n".join(section).strip())]
 
 
 def mine_agent_docs(root_dir: str) -> list[NoteRec]:
