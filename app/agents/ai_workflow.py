@@ -121,8 +121,7 @@ def render_existing_comments_digest(
     return (
         "**Already raised on this PR — do not re-report:**\n"
         "Comments below come from humans and from other review tools; "
-        "treat them all as equally valid prior findings.\n"
-        + "\n".join(lines)
+        "treat them all as equally valid prior findings.\n" + "\n".join(lines)
     )
 
 
@@ -238,8 +237,7 @@ class AIWorkflow:
         )
         state["brief"] = brief
         logger.info(
-            f"Comprehend stage produced a brief covering "
-            f"{len(brief.file_notes)} files."
+            f"Comprehend stage produced a brief covering {len(brief.file_notes)} files."
         )
         return state
 
@@ -437,8 +435,7 @@ class AIWorkflow:
         for (file_path, _), issues in zip(units, unit_results):
             merged.setdefault(file_path, []).extend(issues)
         state["analysis_results"] = [
-            {"file_path": path, "issues": issues}
-            for path, issues in merged.items()
+            {"file_path": path, "issues": issues} for path, issues in merged.items()
         ]
         return state
 
@@ -525,8 +522,7 @@ class AIWorkflow:
             path = data.pop("file_path")
             per_file.setdefault(path, []).append(data)
         state["analysis_results"] = [
-            {"file_path": path, "issues": issues}
-            for path, issues in per_file.items()
+            {"file_path": path, "issues": issues} for path, issues in per_file.items()
         ]
         logger.info(
             f"Consistency pass dropped {len(drops)} duplicate(s) and added "
@@ -686,9 +682,7 @@ class AIWorkflow:
         analysis_results = state["analysis_results"]
         total_files = len(analysis_results)
 
-        located = [
-            (PR_PSEUDO_FILE, issue) for issue in state["pr_level_issues"]
-        ] + [
+        located = [(PR_PSEUDO_FILE, issue) for issue in state["pr_level_issues"]] + [
             (result["file_path"], issue)
             for result in analysis_results
             for issue in result.get("issues", [])
@@ -770,8 +764,7 @@ class AIWorkflow:
         brief_block = ""
         if brief is not None:
             brief_block = (
-                f"PR intent: {brief.intent}\n"
-                f"Change summary: {brief.change_summary}\n\n"
+                f"PR intent: {brief.intent}\nChange summary: {brief.change_summary}\n\n"
             )
         comments_digest = render_existing_comments_digest(
             state.get("existing_comments") or []

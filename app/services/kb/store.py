@@ -68,9 +68,7 @@ class KBStore:
                     return repo
 
                 for model in (CodeSymbol, CodeEdge, CodeChunk, KnowledgeNote):
-                    await session.execute(
-                        delete(model).where(model.repo_id == repo.id)
-                    )
+                    await session.execute(delete(model).where(model.repo_id == repo.id))
 
                 rows = await self._build_rows(repo, root_dir, head_sha, kb_config)
                 session.add_all(rows)
@@ -100,9 +98,7 @@ class KBStore:
             symbols.extend(
                 CodeSymbol(repo_id=repo.id, **vars(rec)) for rec in parsed.symbols
             )
-            edges.extend(
-                CodeEdge(repo_id=repo.id, **vars(rec)) for rec in parsed.edges
-            )
+            edges.extend(CodeEdge(repo_id=repo.id, **vars(rec)) for rec in parsed.edges)
             chunks.extend(
                 CodeChunk(repo_id=repo.id, **vars(rec)) for rec in parsed.chunks
             )

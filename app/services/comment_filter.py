@@ -91,9 +91,7 @@ def _covered_by_existing(
     return False
 
 
-def _duplicates_kept_finding(
-    issue: Dict[str, Any], kept: List[Dict[str, Any]]
-) -> bool:
+def _duplicates_kept_finding(issue: Dict[str, Any], kept: List[Dict[str, Any]]) -> bool:
     """True when an already-kept finding is the same problem said twice:
     same path, within ±2 lines, fuzzy-similar description (>= 0.7)."""
     path = issue.get("file_path")
@@ -168,9 +166,7 @@ def build_inline_comments(
         path = issue.get("file_path")
         line = issue.get("line")
         if line in patch_changed_lines(patches.get(path)):
-            inline.append(
-                {"path": path, "line": line, "body": _format_finding(issue)}
-            )
+            inline.append({"path": path, "line": line, "body": _format_finding(issue)})
         else:
             logger.info(
                 f"Finding at {path} line {line} is outside the diff's "
@@ -208,14 +204,10 @@ def build_summary_body(
         parts.append(str(overall))
 
     total = summary.get("total_issues", 0)
-    counts_line = (
-        f"**Findings:** {total} total, {inline_count} posted inline."
-    )
+    counts_line = f"**Findings:** {total} total, {inline_count} posted inline."
     severity_breakdown = summary.get("severity_breakdown") or {}
     breakdown = ", ".join(
-        f"{count} {name}"
-        for name, count in severity_breakdown.items()
-        if count
+        f"{count} {name}" for name, count in severity_breakdown.items() if count
     )
     if breakdown:
         counts_line += f" Severity: {breakdown}."

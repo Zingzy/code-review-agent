@@ -17,9 +17,7 @@ _decode_stringified = decode_stringified_json
 class ReviewBrief(BaseModel):
     """What this PR is trying to do, distilled from the full diff."""
 
-    intent: str = Field(
-        ..., description="What the pull request is trying to achieve."
-    )
+    intent: str = Field(..., description="What the pull request is trying to achieve.")
     change_summary: str = Field(
         ..., description="Summary of the change-set as a whole."
     )
@@ -106,9 +104,9 @@ class ConsistencyReview(BaseModel):
         ),
     )
 
-    _decode = field_validator(
-        "cross_file_issues", "duplicate_indexes", mode="before"
-    )(_decode_stringified)
+    _decode = field_validator("cross_file_issues", "duplicate_indexes", mode="before")(
+        _decode_stringified
+    )
 
 
 class VerifiedIssue(BaseModel):

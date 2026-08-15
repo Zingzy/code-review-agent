@@ -35,6 +35,7 @@ class ToolContext:
     kb_repo_id: Optional[UUID] = None
     session_factory: Optional[Callable[[], Any]] = None
 
+
 TOOL_DEFINITIONS = [
     {
         "type": "function",
@@ -49,7 +50,10 @@ TOOL_DEFINITIONS = [
                 "type": "object",
                 "properties": {
                     "pattern": {"type": "string", "description": "Regex pattern"},
-                    "glob": {"type": "string", "description": "Optional file glob, e.g. '*.py'"},
+                    "glob": {
+                        "type": "string",
+                        "description": "Optional file glob, e.g. '*.py'",
+                    },
                     "max_results": {"type": "integer", "default": 30},
                 },
                 "required": ["pattern"],
@@ -123,7 +127,9 @@ def _cap(text: str) -> str:
     return text
 
 
-def grep(ws: Workspace, pattern: str, glob: str | None = None, max_results: int = 30) -> str:
+def grep(
+    ws: Workspace, pattern: str, glob: str | None = None, max_results: int = 30
+) -> str:
     cmd = ["rg", "-n", "--no-heading", "--color", "never", "-m", str(max_results)]
     if glob:
         cmd += ["-g", glob]
@@ -141,7 +147,9 @@ def grep(ws: Workspace, pattern: str, glob: str | None = None, max_results: int 
     return _cap(result.stdout)
 
 
-def _read(root_dir: str, path: str, start_line: int | None, end_line: int | None) -> str:
+def _read(
+    root_dir: str, path: str, start_line: int | None, end_line: int | None
+) -> str:
     resolved = _resolve(root_dir, path)
     if resolved is None:
         return "Invalid path: escapes the repository."
@@ -154,11 +162,15 @@ def _read(root_dir: str, path: str, start_line: int | None, end_line: int | None
     return _cap("\n".join(numbered) or "(empty range)")
 
 
-def read_file(ws: Workspace, path: str, start_line: int | None = None, end_line: int | None = None) -> str:
+def read_file(
+    ws: Workspace, path: str, start_line: int | None = None, end_line: int | None = None
+) -> str:
     return _read(ws.head_dir, path, start_line, end_line)
 
 
-def read_base(ws: Workspace, path: str, start_line: int | None = None, end_line: int | None = None) -> str:
+def read_base(
+    ws: Workspace, path: str, start_line: int | None = None, end_line: int | None = None
+) -> str:
     return _read(ws.base_dir, path, start_line, end_line)
 
 

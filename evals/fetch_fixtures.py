@@ -55,9 +55,7 @@ class ManifestEntry(BaseModel):
 
     repo_url: str
     pr_number: int
-    notes: str = Field(
-        default="", description="Why this PR belongs in the golden set."
-    )
+    notes: str = Field(default="", description="Why this PR belongs in the golden set.")
 
 
 def load_manifest(path: Path) -> List[ManifestEntry]:
@@ -93,9 +91,7 @@ def is_substantive(comment: Mapping[str, Any]) -> bool:
     return True
 
 
-def fetch_golden_pr(
-    service: GitHubService, repo_url: str, pr_number: int
-) -> GoldenPR:
+def fetch_golden_pr(service: GitHubService, repo_url: str, pr_number: int) -> GoldenPR:
     """Fetch one PR and freeze it as a golden-set entry.
 
     Keeps only substantive comments from humans other than the PR author

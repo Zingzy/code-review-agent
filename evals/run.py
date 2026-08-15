@@ -117,9 +117,7 @@ def run_pr(
             if state == "completed":
                 break
             if state in _TERMINAL_FAILURES:
-                raise EvalRunError(
-                    f"analysis {state}: {payload.get('error_message')}"
-                )
+                raise EvalRunError(f"analysis {state}: {payload.get('error_message')}")
             if time.monotonic() >= deadline:
                 raise EvalRunError(
                     f"timed out after {timeout_s:g}s (last status: {state})"
@@ -257,9 +255,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         goldens = goldens[: args.limit]
 
     started_at = datetime.now(timezone.utc).isoformat()
-    results = run_many(
-        args.api_base, goldens, timeout_s=args.timeout_s
-    )
+    results = run_many(args.api_base, goldens, timeout_s=args.timeout_s)
 
     failed = sum(1 for r in results if not r.succeeded)
     output = {

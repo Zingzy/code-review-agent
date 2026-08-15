@@ -106,9 +106,7 @@ class TestDeterministicMatch:
     def test_closest_finding_wins(self):
         far = finding(line=14, description="far")
         near = finding(line=11, description="near")
-        matched, _, unmatched = deterministic_match(
-            [human(line=10)], [far, near]
-        )
+        matched, _, unmatched = deterministic_match([human(line=10)], [far, near])
         assert matched[0].finding.description == "near"
         assert unmatched == [far]
 
@@ -197,8 +195,16 @@ class TestScorePR:
 
 
 class TestAggregate:
-    def make_score(self, matched=0, judge_matched=0, missed=0, valid=0,
-                   invalid=0, questions=0, failed=False):
+    def make_score(
+        self,
+        matched=0,
+        judge_matched=0,
+        missed=0,
+        valid=0,
+        invalid=0,
+        questions=0,
+        failed=False,
+    ):
         pairs = [
             MatchedPair(human=human(), finding=finding(), method="deterministic")
             for _ in range(matched)
@@ -214,14 +220,21 @@ class TestAggregate:
             missed=[human() for _ in range(missed)],
             unmatched=(
                 [JudgedFinding(finding=finding(), valid=True) for _ in range(valid)]
-                + [JudgedFinding(finding=finding(), valid=False) for _ in range(invalid)]
+                + [
+                    JudgedFinding(finding=finding(), valid=False)
+                    for _ in range(invalid)
+                ]
             ),
             questions=questions,
         )
 
     def test_metric_arithmetic(self):
         score = self.make_score(
-            matched=2, judge_matched=1, missed=1, valid=1, invalid=1,
+            matched=2,
+            judge_matched=1,
+            missed=1,
+            valid=1,
+            invalid=1,
             questions=2,
         )
         report = aggregate([score])
@@ -274,9 +287,7 @@ class TestJudge:
         assert kwargs["response_model"] is ValidityVerdict
 
     def test_prompts_are_skeptical_by_default(self):
-        judge, client = self.make_judge(
-            MatchVerdict(is_match=False, reason="unsure")
-        )
+        judge, client = self.make_judge(MatchVerdict(is_match=False, reason="unsure"))
         judge.judge_match(human(), finding())
         messages = client.chat.completions.create.call_args.kwargs["messages"]
         text = " ".join(m["content"] for m in messages).lower()

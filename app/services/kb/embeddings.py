@@ -41,9 +41,7 @@ async def embed_texts(
                 )
                 vectors.append(embedding)
     except Exception as e:
-        logger.warning(
-            f"Embedding via {model} failed, storing without vectors: {e}"
-        )
+        logger.warning(f"Embedding via {model} failed, storing without vectors: {e}")
         return None
 
     return vectors

@@ -90,9 +90,7 @@ class Judge:
         self.model = model or self._config.model_for(JUDGE_TIER)
         self.client = client or instructor.from_litellm(litellm.completion)
 
-    def _structured(
-        self, messages: List[Dict[str, str]], response_model: Any
-    ) -> Any:
+    def _structured(self, messages: List[Dict[str, str]], response_model: Any) -> Any:
         """One structured judge call with the shared timeout/retry config."""
         return self.client.chat.completions.create(
             model=self.model,
@@ -103,9 +101,7 @@ class Judge:
             api_base=self._config.api_base,
         )
 
-    def judge_match(
-        self, human_comment: HumanComment, finding: Finding
-    ) -> bool:
+    def judge_match(self, human_comment: HumanComment, finding: Finding) -> bool:
         """Whether a finding raises the same issue as a human comment."""
         prompt = (
             "Human review comment:\n"
@@ -124,9 +120,7 @@ class Judge:
         )
         return verdict.is_match
 
-    def judge_validity(
-        self, finding: Finding, patch_excerpt: str
-    ) -> ValidityVerdict:
+    def judge_validity(self, finding: Finding, patch_excerpt: str) -> ValidityVerdict:
         """Whether an unmatched finding is a real issue in the change."""
         excerpt = patch_excerpt.strip() or "(no patch excerpt available)"
         prompt = (

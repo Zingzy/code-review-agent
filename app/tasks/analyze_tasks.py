@@ -200,9 +200,7 @@ async def prepare_kb_context(
 
     try:
         store = KBStore()
-        kb_repo = await store.ensure_indexed(
-            repo_url, root_dir, head_sha, settings.kb
-        )
+        kb_repo = await store.ensure_indexed(repo_url, root_dir, head_sha, settings.kb)
         if kb_repo is None:
             return None
     except Exception as e:
@@ -311,9 +309,7 @@ def maybe_post_review(
     try:
         issues = flatten_issues(analysis_results)
         postable, skipped = filter_postable(issues, existing_comments)
-        patches = {
-            f.get("filename"): f.get("patch") for f in files_for_analysis
-        }
+        patches = {f.get("filename"): f.get("patch") for f in files_for_analysis}
         inline, overflow = build_inline_comments(postable, patches)
         if not inline and not overflow:
             logger.info(
@@ -439,9 +435,7 @@ def analyze_pr_task(
 
         # Comments already on the PR (humans and other tools) feed the
         # duplicate-awareness layers; fetched best-effort.
-        existing_comments = fetch_existing_comments(
-            github_service, repo_url, pr_number
-        )
+        existing_comments = fetch_existing_comments(github_service, repo_url, pr_number)
 
         if file_count == 0:
             run_async_in_celery(

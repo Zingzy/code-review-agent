@@ -59,7 +59,5 @@ async def analyze_code_with_ai(
         lens=lens,
         brief_context=brief_context,
     )
-    logger.info(
-        f"AI analysis for {file_path} completed, found {len(issues)} issues."
-    )
+    logger.info(f"AI analysis for {file_path} completed, found {len(issues)} issues.")
     return issues

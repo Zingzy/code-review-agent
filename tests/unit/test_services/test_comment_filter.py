@@ -68,9 +68,7 @@ class TestExistingCommentProximity:
         assert len(postable) == 1
 
     def test_pr_level_comments_without_a_path_never_match(self):
-        postable, _ = filter_postable(
-            [issue(line=10)], [comment(path=None, line=None)]
-        )
+        postable, _ = filter_postable([issue(line=10)], [comment(path=None, line=None)])
         assert len(postable) == 1
 
 

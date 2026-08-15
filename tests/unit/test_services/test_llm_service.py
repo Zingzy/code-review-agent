@@ -99,9 +99,7 @@ async def test_structured_wraps_provider_failure():
     service = make_service(mock_create)
 
     with pytest.raises(LLMAnalysisError):
-        await service.structured(
-            [{"role": "user", "content": "x"}], AIAnalysisResult
-        )
+        await service.structured([{"role": "user", "content": "x"}], AIAnalysisResult)
 
 
 def test_analysis_result_decodes_stringified_issues():

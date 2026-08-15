@@ -165,9 +165,7 @@ def load_fixture(path: Path) -> GoldenPR:
 
 def load_fixtures(fixtures_dir: Path) -> List[GoldenPR]:
     """Load every ``*.json`` fixture in a directory, sorted by file name."""
-    return [
-        load_fixture(path) for path in sorted(fixtures_dir.glob("*.json"))
-    ]
+    return [load_fixture(path) for path in sorted(fixtures_dir.glob("*.json"))]
 
 
 __all__ = [

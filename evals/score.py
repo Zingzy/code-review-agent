@@ -53,9 +53,7 @@ DEFAULT_FIXTURES_DIR = Path("evals/fixtures")
 class MatchJudge(Protocol):
     """The judge interface the scorer needs (see ``evals.judge.Judge``)."""
 
-    def judge_match(
-        self, human_comment: HumanComment, finding: Finding
-    ) -> bool: ...
+    def judge_match(self, human_comment: HumanComment, finding: Finding) -> bool: ...
 
     def judge_validity(
         self, finding: Finding, patch_excerpt: str
@@ -155,9 +153,7 @@ def score_pr(
     defects = [f for f in result.findings if not f.is_question]
 
     calls_before = budget.calls
-    matched, missed, unmatched = deterministic_match(
-        golden.human_comments, defects
-    )
+    matched, missed, unmatched = deterministic_match(golden.human_comments, defects)
 
     # Judge pass 1: semantic matches for the comments the deterministic
     # pass missed. Candidates are restricted to the same file when the
@@ -238,9 +234,7 @@ def aggregate(scores: Sequence[PRScore]) -> EvalReport:
     matched_humans = sum(len(s.matched) for s in scored)
     total_findings = sum(len(s.matched) + len(s.unmatched) for s in scored)
     matched_findings = sum(len(s.matched) for s in scored)
-    judge_validated = sum(
-        1 for s in scored for judged in s.unmatched if judged.valid
-    )
+    judge_validated = sum(1 for s in scored for judged in s.unmatched if judged.valid)
 
     precision = (
         (matched_findings + judge_validated) / total_findings
@@ -263,9 +257,7 @@ def aggregate(scores: Sequence[PRScore]) -> EvalReport:
         judge_truncated=any(s.judge_truncated for s in scores),
         precision=precision,
         recall=recall,
-        false_positive_rate=(
-            1.0 - precision if precision is not None else None
-        ),
+        false_positive_rate=(1.0 - precision if precision is not None else None),
     )
 
 
@@ -295,8 +287,10 @@ def _print_report(report: EvalReport) -> None:
     for score in report.scores:
         label = _fixture_key(score.repo_url, score.pr_number)
         if score.failed:
-            print(f"{label:<45} {'-':>8} {'-':>7} {'-':>4} {'-':>6} {'-':>6} "
-                  f"{'FAILED':>8}")
+            print(
+                f"{label:<45} {'-':>8} {'-':>7} {'-':>4} {'-':>6} {'-':>6} "
+                f"{'FAILED':>8}"
+            )
             continue
         false_positives = sum(1 for j in score.unmatched if not j.valid)
         validated = sum(1 for j in score.unmatched if j.valid)
@@ -381,9 +375,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     _print_report(report)
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(
-        report.model_dump_json(indent=2) + "\n", encoding="utf-8"
-    )
+    args.out.write_text(report.model_dump_json(indent=2) + "\n", encoding="utf-8")
     print(f"wrote {args.out}")
     return 0
 

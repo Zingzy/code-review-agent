@@ -59,7 +59,9 @@ class TestIsSubstantive:
         assert is_substantive(make_comment(body="+1")) is False
 
     def test_drops_emoji_only_bodies(self):
-        comment = make_comment(body="\U0001f389 \U0001f680 \U0001f44d \U0001f44d \U0001f44d \U0001f44d")
+        comment = make_comment(
+            body="\U0001f389 \U0001f680 \U0001f44d \U0001f44d \U0001f44d \U0001f44d"
+        )
         assert is_substantive(comment) is False
 
 
@@ -160,9 +162,7 @@ class TestFetchGoldenPR:
             ),
         ]
         service = self.make_service(comments)
-        golden = fetch_golden_pr(
-            service, "https://github.com/encode/httpx", 123
-        )
+        golden = fetch_golden_pr(service, "https://github.com/encode/httpx", 123)
         assert len(golden.human_comments) == 1
         assert golden.human_comments[0].author == "reviewer"
         assert golden.head_sha == "deadbeef"
@@ -174,17 +174,13 @@ class TestFetchGoldenPR:
             make_comment(path="a.py", line=2),
         ]
         service = self.make_service(comments)
-        golden = fetch_golden_pr(
-            service, "https://github.com/encode/httpx", 123
-        )
+        golden = fetch_golden_pr(service, "https://github.com/encode/httpx", 123)
         keys = [(c.path, c.line) for c in golden.human_comments]
         assert keys == [("a.py", 2), ("a.py", 9), ("b.py", 5)]
 
     def test_patch_excerpts_are_capped(self):
         service = self.make_service([make_comment()], patch="x" * 10_000)
-        golden = fetch_golden_pr(
-            service, "https://github.com/encode/httpx", 123
-        )
+        golden = fetch_golden_pr(service, "https://github.com/encode/httpx", 123)
         assert len(golden.patches["app/example.py"]) == 4000
 
 

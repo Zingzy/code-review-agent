@@ -82,8 +82,7 @@ class RecordingApi:
             )
         if request.url.path == f"/api/v1/status/{TASK_ID}":
             status = (
-                self.statuses.pop(0) if len(self.statuses) > 1
-                else self.statuses[0]
+                self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
             )
             return httpx.Response(
                 200,
@@ -110,9 +109,7 @@ class TestRunPR:
     def test_happy_path_flattens_findings(self):
         api = RecordingApi(statuses=["processing", "completed"])
         with api.client() as client:
-            findings = run_pr(
-                API_BASE, golden(), poll_interval_s=0, client=client
-            )
+            findings = run_pr(API_BASE, golden(), poll_interval_s=0, client=client)
 
         assert len(findings) == 2
         defect = findings[0]
@@ -134,9 +131,7 @@ class TestRunPR:
         assert "post_comments" not in submission
 
     def test_failed_task_raises(self):
-        api = RecordingApi(
-            statuses=["failed"], error_message="workspace clone failed"
-        )
+        api = RecordingApi(statuses=["failed"], error_message="workspace clone failed")
         with api.client() as client:
             with pytest.raises(EvalRunError, match="workspace clone failed"):
                 run_pr(API_BASE, golden(), poll_interval_s=0, client=client)
@@ -162,17 +157,11 @@ class TestRunMany:
             # PR 1 fails at status polling; PR 2 completes.
             if request.url.path == "/api/v1/analyze-pr":
                 body = json.loads(request.content)
-                api.error_message = (
-                    "boom" if body["pr_number"] == 1 else None
-                )
-                api.statuses = (
-                    ["failed"] if body["pr_number"] == 1 else ["completed"]
-                )
+                api.error_message = "boom" if body["pr_number"] == 1 else None
+                api.statuses = ["failed"] if body["pr_number"] == 1 else ["completed"]
             return api.handler(request)
 
-        client = httpx.Client(
-            transport=httpx.MockTransport(handler), base_url=API_BASE
-        )
+        client = httpx.Client(transport=httpx.MockTransport(handler), base_url=API_BASE)
         with client:
             results = run_many(
                 API_BASE,
