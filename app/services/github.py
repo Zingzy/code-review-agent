@@ -366,9 +366,7 @@ class GitHubService:
             comments: List[Dict[str, Any]] = []
             for comment in pull_request.get_review_comments():
                 line = (
-                    comment.line
-                    if comment.line is not None
-                    else comment.original_line
+                    comment.line if comment.line is not None else comment.original_line
                 )
                 comments.append(
                     {

@@ -165,10 +165,7 @@ async def kb_search(
     def merged(entries: List[tuple], reverse: bool) -> List[tuple]:
         """One ranking from two tables' entries, ordered by their SQL score."""
         return [
-            key
-            for key, _ in sorted(
-                entries, key=lambda e: -e[1] if reverse else e[1]
-            )
+            key for key, _ in sorted(entries, key=lambda e: -e[1] if reverse else e[1])
         ]
 
     fts_params = {"repo_id": repo_id, "query": query, "k": k}

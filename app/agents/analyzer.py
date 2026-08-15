@@ -69,7 +69,9 @@ class LangGraphAnalyzer:
             return results
 
         except Exception as e:
-            logger.error(f"AI analysis workflow failed: {e}", exc_info=True)
+            # loguru: exception text goes in as a format ARG — putting it in
+            # the template makes loguru .format() any braces it contains
+            logger.opt(exception=True).error("AI analysis workflow failed: {}", e)
             return self._create_error_analysis(pr_data, str(e))
 
     def _create_error_analysis(

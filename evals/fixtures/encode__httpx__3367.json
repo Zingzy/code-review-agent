@@ -1,0 +1,46 @@
+{
+  "head_sha": "fa17a052f90af8b3cc90ffa4589adf17f5c4a663",
+  "human_comments": [
+    {
+      "author": "beliaev-maksim",
+      "body": "@tomchristie More detailed CHANGELOG is a \"must\". While it won’t solve the technical issue, it will simplify the debugging.  \r\n\r\nWhen moving forward a codebase, tough changes might be necessary, that is obvious. However, providing a grace period for users can ease the process. E.g., you could introduce a warning in the codebase and maintain it for two minor versions before enforcing the update.\r\nAs one of the options.",
+      "line": null,
+      "path": null
+    },
+    {
+      "author": "beliaev-maksim",
+      "body": "@tomchristie This PR not only adjusts the ASCII representation but also alters the default JSON separators. These changes lead to unnecessary modifications of JSON objects, resulting in altered validation hashes that broke some of our tests.",
+      "line": null,
+      "path": null
+    },
+    {
+      "author": "Kludex",
+      "body": "This broke the test suite on Starlette.\r\n\r\nref.: https://github.com/encode/starlette/pull/2773",
+      "line": null,
+      "path": null
+    },
+    {
+      "author": "lovelydinosaur",
+      "body": "Thoughts...\r\n\r\n* CHANGELOG entry here [is insufficiently emphasised](https://github.com/encode/httpx/blob/master/CHANGELOG.md#0280-28th-november-2024). Not an API change, but nonetheless changes to representation-on-the-wire *are* likely to negatively impact teams in the short run, as evidenced.\r\n* Unclear how we should improve evaluation process of trade-offs such as this one.",
+      "line": null,
+      "path": null
+    },
+    {
+      "author": "lovelydinosaur",
+      "body": "I've just noticed this accidentally snuck in a private import.\r\n\r\n@BERRADA-Omar would you be up for refactoring these tests?\r\n\r\nWe can test this against public API using `httpx.Request()`. Eg...\r\n\r\n```python\r\ndata = {...}\r\nreq = httpx.Request(\"POST\", \"https://www.example.com/\", json=data)\r\nassert req.content == ...\r\nassert req.headers = ...\r\n```",
+      "line": 7,
+      "path": "tests/test_content.py"
+    }
+  ],
+  "patches": {
+    "httpx/_content.py": "@@ -174,7 +174,9 @@ def encode_html(html: str) -> tuple[dict[str, str], ByteStream]:\n \n \n def encode_json(json: Any) -> tuple[dict[str, str], ByteStream]:\n-    body = json_dumps(json).encode(\"utf-8\")\n+    body = json_dumps(\n+        json, ensure_ascii=False, separators=(\",\", \":\"), allow_nan=False\n+    ).encode(\"utf-8\")\n     content_length = str(len(body))\n     content_type = \"application/json\"\n     headers = {\"Content-Length\": content_length, \"Content-Type\": content_type}",
+    "tests/client/test_auth.py": "@@ -743,7 +743,7 @@ async def test_async_auth_reads_response_body() -> None:\n         response = await client.get(url, auth=auth)\n \n     assert response.status_code == 200\n-    assert response.json() == {\"auth\": '{\"auth\": \"xyz\"}'}\n+    assert response.json() == {\"auth\": '{\"auth\":\"xyz\"}'}\n \n \n def test_sync_auth_reads_response_body() -> None:\n@@ -759,7 +759,7 @@ def test_sync_auth_reads_response_body() -> None:\n         response = client.get(url, auth=auth)\n \n     assert response.status_code == 200\n-    assert response.json() == {\"auth\": '{\"auth\": \"xyz\"}'}\n+    assert response.json() == {\"auth\": '{\"auth\":\"xyz\"}'}\n \n \n @pytest.mark.anyio",
+    "tests/models/test_requests.py": "@@ -62,7 +62,7 @@ def test_json_encoded_data():\n     request.read()\n \n     assert request.headers[\"Content-Type\"] == \"application/json\"\n-    assert request.content == b'{\"test\": 123}'\n+    assert request.content == b'{\"test\":123}'\n \n \n def test_headers():\n@@ -71,7 +71,7 @@ def test_headers():\n     assert request.headers == {\n         \"Host\": \"example.org\",\n         \"Content-Type\": \"application/json\",\n-        \"Content-Length\": \"13\",\n+        \"Content-Length\": \"12\",\n     }\n \n \n@@ -183,12 +183,12 @@ def test_request_picklable():\n     assert pickle_request.method == \"POST\"\n     assert pickle_request.url.path == \"/\"\n     assert pickle_request.headers[\"Content-Type\"] == \"application/json\"\n-    assert pickle_request.content == b'{\"test\": 123}'\n+    assert pickle_request.content == b'{\"test\":123}'\n     assert pickle_request.stream is not None\n     assert request.headers == {\n         \"Host\": \"example.org\",\n         \"Content-Type\": \"application/json\",\n-        \"content-length\": \"13\",\n+        \"content-length\": \"12\",\n     }\n \n ",
+    "tests/models/test_responses.py": "@@ -81,9 +81,9 @@ def test_response_json():\n \n     assert response.status_code == 200\n     assert response.reason_phrase == \"OK\"\n-    assert response.json() == {\"hello\": \"world\"}\n+    assert str(response.json()) == \"{'hello': 'world'}\"\n     assert response.headers == {\n-        \"Content-Length\": \"18\",\n+        \"Content-Length\": \"17\",\n         \"Content-Type\": \"application/json\",\n     }\n ",
+    "tests/models/test_whatwg.py": "@@ -10,7 +10,7 @@\n \n # URL test cases from...\n # https://github.com/web-platform-tests/wpt/blob/master/url/resources/urltestdata.json\n-with open(\"tests/models/whatwg.json\", \"r\") as input:\n+with open(\"tests/models/whatwg.json\", \"r\", encoding=\"utf-8\") as input:\n     test_cases = json.load(input)\n     test_cases = [\n         item",
+    "tests/test_content.py": "@@ -4,6 +4,7 @@\n import pytest\n \n import httpx\n+from httpx._content import encode_json\n \n method = \"POST\"\n url = \"https://www.example.com\"\n@@ -173,11 +174,11 @@ async def test_json_content():\n \n     assert request.headers == {\n         \"Host\": \"www.example.com\",\n-        \"Content-Length\": \"19\",\n+        \"Content-Length\": \"18\",\n         \"Content-Type\": \"application/json\",\n     }\n-    assert sync_content == b'{\"Hello\": \"world!\"}'\n-    assert async_content == b'{\"Hello\": \"world!\"}'\n+    assert sync_content == b'{\"Hello\":\"world!\"}'\n+    assert async_content == b'{\"Hello\":\"world!\"}'\n \n \n @pytest.mark.anyio\n@@ -484,3 +485,39 @@ async def hello_world() -> typing.AsyncIterator[bytes]:\n def test_response_invalid_argument():\n     with pytest.raises(TypeError):\n         httpx.Response(200, content=123)  # type: ignore\n+\n+\n+def test_ensure_ascii_false_with_french_characters():\n+    data = {\"greeting\": \"Bonjour, ça va ?\"}\n+    headers, byte_stream = encode_json(data)\n+    json_output = b\"\".join(byte_stream).decode(\"utf-8\")\n+\n+    assert (\n+        \"ça va\" in json_output\n+    ), \"ensure_ascii=False should preserve French accented characters\"\n+    assert headers[\"Content-Type\"] == \"application/json\"\n+\n+\n+def test_separators_for_compact_json():\n+    data = {\"clé\": \"valeur\", \"liste\": [1, 2, 3]}\n+    headers, byte_stream = encode_json(data)\n+    json_output = b\"\".join(byte_stream).decode(\"utf-8\")\n+\n+    assert (\n+        json_output == '{\"clé\":\"valeur\",\"liste\":[1,2,3]}'\n+    ), \"separators=(',', ':') should produce a compact representation\"\n+    assert headers[\"Content-Type\"] == \"application/json\"\n+\n+\n+def test_allow_nan_false():\n+    data_with_nan = {\"nombre\": float(\"nan\")}\n+    data_with_inf = {\"nombre\": float(\"inf\")}\n+\n+    with pytest.raises(\n+        ValueError, match=\"Out of range float values are not JSON compliant\"\n+    ):\n+        encode_json(data_with_nan)\n+    with pytest.raises(\n+        ValueError, match=\"Out of range float values are not JSON compliant\"\n+    ):\n+        encode_json(data_with_inf)",
+    "tests/test_main.py": "@@ -114,7 +114,7 @@ def test_post(server):\n         \"content-type: text/plain\",\n         \"Transfer-Encoding: chunked\",\n         \"\",\n-        '{\"hello\": \"world\"}',\n+        '{\"hello\":\"world\"}',\n     ]\n \n "
+  },
+  "pr_number": 3367,
+  "repo_url": "https://github.com/encode/httpx"
+}

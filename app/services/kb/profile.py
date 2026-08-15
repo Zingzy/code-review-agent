@@ -99,8 +99,7 @@ async def generate_profile(
         {
             "role": "user",
             "content": (
-                "Repository file excerpts (heads only):\n\n"
-                + "\n\n".join(excerpts)
+                "Repository file excerpts (heads only):\n\n" + "\n\n".join(excerpts)
             ),
         },
     ]

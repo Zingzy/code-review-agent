@@ -36,8 +36,10 @@ HITS = [
 
 @pytest.fixture
 def ws(tmp_path):
-    head = tmp_path / "head"; base = tmp_path / "base"
-    head.mkdir(); base.mkdir()
+    head = tmp_path / "head"
+    base = tmp_path / "base"
+    head.mkdir()
+    base.mkdir()
     return Workspace(root=str(tmp_path), head_dir=str(head), base_dir=str(base))
 
 
@@ -48,9 +50,7 @@ def kb_context(ws, session=None):
     async def factory():
         yield session
 
-    return ToolContext(
-        workspace=ws, kb_repo_id=uuid4(), session_factory=factory
-    )
+    return ToolContext(workspace=ws, kb_repo_id=uuid4(), session_factory=factory)
 
 
 def test_kb_search_is_advertised_to_the_model():

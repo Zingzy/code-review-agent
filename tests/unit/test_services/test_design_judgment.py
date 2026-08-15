@@ -125,9 +125,7 @@ async def test_workspace_enables_tool_investigation(monkeypatch, tmp_path):
         lambda: SimpleNamespace(agent=SimpleNamespace(max_tool_rounds=2)),
     )
     workflow = AIWorkflow.__new__(AIWorkflow)
-    ws = Workspace(
-        root=str(tmp_path), head_dir=str(tmp_path), base_dir=str(tmp_path)
-    )
+    ws = Workspace(root=str(tmp_path), head_dir=str(tmp_path), base_dir=str(tmp_path))
     state = make_state(workspace=ws)
     state["llm_service"]._investigate = AsyncMock(side_effect=lambda m, *a: m)
 

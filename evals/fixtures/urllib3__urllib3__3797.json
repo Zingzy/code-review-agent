@@ -1,0 +1,48 @@
+{
+  "head_sha": "6af7d18a0a9fd4e9bd2595342fb4b089affca70d",
+  "human_comments": [
+    {
+      "author": "illia-v",
+      "body": "@nightcityblade please check other comments",
+      "line": null,
+      "path": null
+    },
+    {
+      "author": "themavik",
+      "body": "Early return when `amt <= 0` stops `HTTPResponse.stream(0)` from looping forever; `test_stream_zero_amt` covers it. nit: negative `amt` now yields nothing—if that is reachable from public callers, mirror whatever `read()` does for negatives.",
+      "line": null,
+      "path": null
+    },
+    {
+      "author": "illia-v",
+      "body": "We'll need a [proper](https://github.com/urllib3/urllib3/tree/main/changelog#readme) changelog entry if we choose this as a fix.",
+      "line": null,
+      "path": null
+    },
+    {
+      "author": "illia-v",
+      "body": "Need to change this:\n* returns empty bytes immediately - incorrect, it doesn't return empty bytes\n* negative ``amt`` - no changes related to this\n\n\n```suggestion\nFixed ``HTTPResponse.stream()`` to handle ``amt=0``.\n```",
+      "line": 1,
+      "path": "changelog/3793.bugfix.rst"
+    },
+    {
+      "author": "illia-v",
+      "body": "I don't think adding these lines is necessary because negative numbers have been already treated correctly in `read_chunked` and `read`",
+      "line": 1244,
+      "path": "src/urllib3/response.py"
+    },
+    {
+      "author": "illia-v",
+      "body": "https://github.com/urllib3/urllib3/pull/198#issuecomment-19162605 suggests that there was a decision to never return an empty string, but I guess this doesn't count because the `return` just interrups a generator, it doesn't return an empty string",
+      "line": 1246,
+      "path": "src/urllib3/response.py"
+    }
+  ],
+  "patches": {
+    "changelog/3793.bugfix.rst": "@@ -0,0 +1 @@\n+Fixed ``HTTPResponse.stream()`` to handle ``amt=0``.",
+    "src/urllib3/response.py": "@@ -1238,6 +1238,9 @@ def stream(\n             If True, will attempt to decode the body based on the\n             'content-encoding' header.\n         \"\"\"\n+        if amt == 0:\n+            return\n+\n         if self.chunked and self.supports_chunked_reads():\n             yield from self.read_chunked(amt, decode_content=decode_content)\n         else:",
+    "test/test_response.py": "@@ -1424,6 +1424,12 @@ def test_empty_stream(self) -> None:\n         with pytest.raises(StopIteration):\n             next(stream)\n \n+    def test_stream_zero_amt(self) -> None:\n+        fp = BytesIO(b\"hello\")\n+        resp = HTTPResponse(fp, preload_content=False)\n+        data = list(resp.stream(0))\n+        assert data == []\n+\n     @pytest.mark.parametrize(\n         \"preload_content, amt, read_meth\",\n         ["
+  },
+  "pr_number": 3797,
+  "repo_url": "https://github.com/urllib3/urllib3"
+}

@@ -58,7 +58,9 @@ class CodeEdge(SQLModel, table=True):
     """
 
     __tablename__ = "code_edges"
-    __table_args__ = (sa.Index("ix_code_edges_repo_id_dst_name", "repo_id", "dst_name"),)
+    __table_args__ = (
+        sa.Index("ix_code_edges_repo_id_dst_name", "repo_id", "dst_name"),
+    )
 
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     repo_id: UUID = Field(foreign_key="kb_repos.id")

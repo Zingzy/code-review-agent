@@ -1,0 +1,48 @@
+{
+  "head_sha": "eb8320f4866fee6b67a9e34d820c05a27054522e",
+  "human_comments": [
+    {
+      "author": "CoolCat467",
+      "body": "Looks good as far as I can tell, though I agree test could probably be simplified.",
+      "line": null,
+      "path": null
+    },
+    {
+      "author": "A5rocks",
+      "body": "Makes sense to me. Could you add a test? I guess just something to make sure that threads don't inherit context would work well enough.",
+      "line": null,
+      "path": null
+    },
+    {
+      "author": "A5rocks",
+      "body": "Test could be simplified I think, but looks good to me.",
+      "line": null,
+      "path": null
+    },
+    {
+      "author": "A5rocks",
+      "body": "I'd rather this links to the public API that's impacted (in this case `trio.to_thread.run_sync`) instead of something that probably people won't understand?",
+      "line": 1,
+      "path": "newsfragments/3472.bugfix.rst"
+    },
+    {
+      "author": "A5rocks",
+      "body": "I'd rather duplicate the `Thread` call TBH. Then we can typecheck the arguments. It's not that long either.",
+      "line": 157,
+      "path": "src/trio/_core/_thread_cache.py"
+    },
+    {
+      "author": "A5rocks",
+      "body": "IMO you should just check whether context gets carried over, no need for GC or whatever. Technically there could be a bug where we clear it in the frame before handing it to the user but store it elsewhere -- and you *could* test for that using weakref (to ensure it works on PyPy) -- but IMO not necessary.",
+      "line": 691,
+      "path": "src/trio/_tests/test_threads.py"
+    }
+  ],
+  "patches": {
+    "newsfragments/3472.bugfix.rst": "@@ -0,0 +1 @@\n+Fixed ``trio.to_thread.run_sync``` workers leaking spawner's ``Context`` on ``py314t+`` free-threaded builds.",
+    "src/trio/_core/_thread_cache.py": "@@ -5,6 +5,7 @@\n import os\n import sys\n import traceback\n+from contextvars import Context\n from functools import partial\n from itertools import count\n from threading import Lock, Thread\n@@ -151,8 +152,17 @@ def __init__(self, thread_cache: ThreadCache) -> None:\n         self._worker_lock = Lock()\n         self._worker_lock.acquire()\n         self._default_name = f\"Trio thread {next(name_counter)}\"\n-\n-        self._thread = Thread(target=self._work, name=self._default_name, daemon=True)\n+        if sys.version_info >= (3, 14):\n+            self._thread = Thread(\n+                target=self._work,\n+                name=self._default_name,\n+                daemon=True,\n+                context=Context(),\n+            )\n+        else:\n+            self._thread = Thread(\n+                target=self._work, name=self._default_name, daemon=True\n+            )\n \n         if set_os_thread_name:\n             set_os_thread_name(self._thread.ident, self._default_name)",
+    "src/trio/_tests/test_threads.py": "@@ -1,6 +1,7 @@\n from __future__ import annotations\n \n import contextvars\n+import gc\n import queue as stdlib_queue\n import re\n import sys\n@@ -687,6 +688,28 @@ def g() -> tuple[str, str, threading.Thread]:\n     assert sniffio.current_async_library() == \"trio\"\n \n \n+async def test_worker_thread_context_not_leaked() -> None:\n+    # Regression test for: https://github.com/python-trio/trio/issues/3472\n+\n+    class Foo:\n+        pass\n+\n+    def sync_fn() -> None:\n+        pass\n+\n+    cvar: contextvars.ContextVar[Foo] = contextvars.ContextVar(\"cvar\")\n+    contextval = Foo()\n+    ref = weakref.ref(contextval)\n+    cvar.set(contextval)\n+    await to_thread_run_sync(sync_fn)\n+    cvar.set(Foo())\n+\n+    del contextval\n+    gc.collect()\n+\n+    assert ref() is None\n+\n+\n async def test_trio_from_thread_run_sync() -> None:\n     # Test that to_thread_run_sync correctly \"hands off\" the trio token to\n     # trio.from_thread.run_sync()"
+  },
+  "pr_number": 3473,
+  "repo_url": "https://github.com/python-trio/trio"
+}

@@ -1,0 +1,128 @@
+# Golden set of merged, human-reviewed pull requests for the eval harness.
+#
+# Each entry names one merged PR that received substantive human review
+# (>= 3 substantive human comments after filtering bots, the PR author's
+# own replies, short bodies, and pure approvals; Python-dominant;
+# <= 15 changed files). `notes` records why the PR earned its place —
+# every entry was verified by reading its review comments, not by
+# trusting counts. Fixtures are frozen once via `make eval-fetch` and
+# committed under evals/fixtures/ so scoring never depends on the live
+# PRs.
+prs:
+  - repo_url: https://github.com/encode/httpx
+    pr_number: 3367
+    notes: >-
+      Compact JSON representation change; reviewers caught a private
+      import sneaking into tests, a downstream test-suite break, and a
+      behavior change (default separators) needing changelog emphasis.
+      5 substantive comments, 7 Python files.
+
+  - repo_url: https://github.com/pallets/click
+    pr_number: 3473
+    notes: >-
+      Adds help parameter to arguments; maintainer review pushes on test
+      coverage for the new public method and edge cases (None/empty/
+      multi-line help, nargs=-1) and on docstring drift. 19 substantive
+      comments, 6 files.
+
+  - repo_url: https://github.com/pallets/click
+    pr_number: 3677
+    notes: >-
+      Validates style() color arguments; short but real maintainer
+      review — exception type choice, cheapest-check-first ordering, and
+      changelog wording. 3 substantive comments, 3 files.
+
+  - repo_url: https://github.com/pallets/click
+    pr_number: 3695
+    notes: >-
+      Deprecates Python 2 utilities and privatizes helpers; review finds
+      a deprecation warning that misses one import path, requests
+      parametrized tests for both paths, and flags leaking a private
+      name into docs. 10 substantive comments, 14 files.
+
+  - repo_url: https://github.com/urllib3/urllib3
+    pr_number: 3797
+    notes: >-
+      Fixes infinite loop in HTTPResponse.stream(amt=0); reviewers
+      challenge unnecessary extra guards, dig up historical
+      empty-return semantics, and correct an inaccurate changelog.
+      6 substantive comments, 3 files.
+
+  - repo_url: https://github.com/urllib3/urllib3
+    pr_number: 4960
+    notes: >-
+      Fixes read(amt=None) after a partial read dropping decoded data;
+      review covers misleading variable naming, placement of state
+      resets, testing without private APIs, and changelog clarity.
+      6 substantive comments, 3 files.
+
+  - repo_url: https://github.com/urllib3/urllib3
+    pr_number: 4967
+    notes: >-
+      Prevents content caching after a partial read; reviewer questions
+      naming consistency with "partial read" language, redundant state
+      writes, and asks for a cache_content test variant. 3 substantive
+      comments, 5 files.
+
+  - repo_url: https://github.com/urllib3/urllib3
+    pr_number: 5020
+    notes: >-
+      Unfolds obsolete folded response headers; review corrects the
+      regex against RFC 9112 obs-fold grammar, asks for a fast path on
+      the per-response hot path, and broader header combinations in
+      tests. 5 substantive comments, 4 files.
+
+  - repo_url: https://github.com/urllib3/urllib3
+    pr_number: 5093
+    notes: >-
+      Proxy TLS verification policy fix; review questions the private
+      helper's return shape, trims documentation of private details,
+      and flags values silently ignored unless a new context is
+      created. 5 substantive comments, 4 files.
+
+  - repo_url: https://github.com/agronholm/anyio
+    pr_number: 1153
+    notes: >-
+      Task handle support in start()/start_soon(); deep reviewer
+      analysis of behavioral regressions — a closed-task-group check
+      lost on asyncio, coroutine type-check semantics, and pushback on
+      a removed test that still had coverage value. 20 substantive
+      comments, 10 files.
+
+  - repo_url: https://github.com/agronholm/anyio
+    pr_number: 1217
+    notes: >-
+      Fixes 100% CPU spin on cancel scope misuse; reviewer challenges
+      asserts that rely on internals, questions whether tasks should be
+      removed from the group, and argues the asserts would fire if the
+      real bug were fixed. 11 substantive comments, 3 files.
+
+  - repo_url: https://github.com/agronholm/anyio
+    pr_number: 1269
+    notes: >-
+      UNIX socket close race with cancelled I/O; maintainer review asks
+      why the test is asyncio-only, what an unused construct is for,
+      and whether a plain CancelScope suffices over a task group.
+      4 substantive comments, 3 files.
+
+  - repo_url: https://github.com/python-trio/trio
+    pr_number: 3473
+    notes: >-
+      ThreadCache workers leaking the spawner's Context on free-threaded
+      3.14; review prefers a duplicated typed Thread call over
+      indirection, asks for a context-inheritance test, and fixes doc
+      links to public API. 6 substantive comments, 3 files.
+
+  - repo_url: https://github.com/python-attrs/attrs
+    pr_number: 1541
+    notes: >-
+      Exposes converter as a decorator; maintainer review on API
+      surface — converter pipe ordering, ClassVar interaction, and
+      versionadded/doc precision via concrete suggestions. 9
+      substantive comments, 5 files (2 Python, rest docs/changelog for
+      the new API).
+
+# Zingzy/code-review-agent PRs #1-#8 were audited and none qualify:
+# every review comment on them is from sourcery-ai[bot] or is the PR
+# author's own reply, and only #1 is merged. The substantive-human
+# filter would leave zero comments.

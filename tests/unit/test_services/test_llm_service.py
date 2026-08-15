@@ -99,6 +99,46 @@ async def test_structured_wraps_provider_failure():
     service = make_service(mock_create)
 
     with pytest.raises(LLMAnalysisError):
-        await service.structured(
-            [{"role": "user", "content": "x"}], AIAnalysisResult
-        )
+        await service.structured([{"role": "user", "content": "x"}], AIAnalysisResult)
+
+
+def test_analysis_result_decodes_stringified_issues():
+    """Anthropic sometimes double-encodes the issues array as a JSON string."""
+    import json as _json
+
+    payload = _json.dumps(
+        [
+            {
+                "type": "bug",
+                "severity": "high",
+                "line": 3,
+                "description": "off-by-one",
+                "suggestion": "use range(n)",
+            }
+        ]
+    )
+    result = AIAnalysisResult(issues=payload)
+    assert len(result.issues) == 1
+    assert result.issues[0].line == 3
+
+
+def test_analysis_result_repairs_invalid_x_escapes():
+    """Double-encoded payloads quoting ANSI codes carry invalid x-escapes."""
+    payload = (
+        '[{"type": "bug", "severity": "low", "line": 9,'
+        ' "description": "uses \\x1b[0m reset", "suggestion": "quote it"}]'
+    )
+    result = AIAnalysisResult(issues=payload)
+    assert len(result.issues) == 1
+    assert "[0m" in result.issues[0].description
+
+
+def test_analysis_result_tolerates_trailing_garbage():
+    """Malformed double-encoded payloads can carry a stray closing brace."""
+    payload = (
+        '[{"type": "bug", "severity": "low", "line": 2,'
+        ' "description": "d", "suggestion": "s", "confidence": 0.6}]}\n'
+    )
+    result = AIAnalysisResult(issues=payload)
+    assert len(result.issues) == 1
+    assert result.issues[0].confidence == 0.6

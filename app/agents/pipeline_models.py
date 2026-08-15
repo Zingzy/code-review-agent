@@ -7,17 +7,17 @@ validated against one of these models.
 
 from typing import Annotated, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-from app.services.llm_service import AIAnalysisIssue
+from app.services.llm_service import AIAnalysisIssue, decode_stringified_json
+
+_decode_stringified = decode_stringified_json
 
 
 class ReviewBrief(BaseModel):
     """What this PR is trying to do, distilled from the full diff."""
 
-    intent: str = Field(
-        ..., description="What the pull request is trying to achieve."
-    )
+    intent: str = Field(..., description="What the pull request is trying to achieve.")
     change_summary: str = Field(
         ..., description="Summary of the change-set as a whole."
     )
@@ -33,6 +33,10 @@ class ReviewBrief(BaseModel):
         default_factory=list,
         description="Interactions between files that reviewers must check.",
     )
+
+    _decode = field_validator(
+        "file_notes", "risk_areas", "cross_file_concerns", mode="before"
+    )(_decode_stringified)
 
 
 class DesignJudgment(BaseModel):
@@ -63,6 +67,8 @@ class DesignJudgment(BaseModel):
             "False when the design is proportional to the intent."
         ),
     )
+
+    _decode = field_validator("questions", mode="before")(_decode_stringified)
 
 
 class CrossFileIssue(AIAnalysisIssue):
@@ -96,6 +102,10 @@ class ConsistencyReview(BaseModel):
             "duplicate another candidate and must be dropped. Keep the "
             "best-phrased duplicate; list only the redundant ones."
         ),
+    )
+
+    _decode = field_validator("cross_file_issues", "duplicate_indexes", mode="before")(
+        _decode_stringified
     )
 
 

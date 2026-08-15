@@ -272,15 +272,11 @@ async def general_exception_handler(request: Request, exc: Exception) -> JSONRes
     """Handle all other unexpected exceptions."""
     from app.utils.logger import logger
 
-    logger.error(
-        f"Unexpected error: {exc}",
-        extra={
-            "exception_type": type(exc).__name__,
-            "path": request.url.path,
-            "method": request.method,
-        },
-        exc_info=True,
-    )
+    logger.opt(exception=True).bind(
+        exception_type=type(exc).__name__,
+        path=request.url.path,
+        method=request.method,
+    ).error("Unexpected error: {}", exc)
 
     return JSONResponse(
         status_code=500,
