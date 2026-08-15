@@ -29,8 +29,12 @@ class FakeSDKSandbox:
         self.uploads = []
         self.destroyed = False
         self.next_result = SimpleNamespace(
-            exit_code=0, stdout="a.py:1:x=1\n", stderr="",
-            duration_ms=1, truncated=False, timed_out=False,
+            exit_code=0,
+            stdout="a.py:1:x=1\n",
+            stderr="",
+            duration_ms=1,
+            truncated=False,
+            timed_out=False,
         )
 
     @classmethod
@@ -40,7 +44,9 @@ class FakeSDKSandbox:
         return sandbox
 
     async def execute(self, command, env_vars=None, timeout=None):
-        self.executed.append({"command": command, "env_vars": env_vars, "timeout": timeout})
+        self.executed.append(
+            {"command": command, "env_vars": env_vars, "timeout": timeout}
+        )
         return self.next_result
 
     async def upload(self, local_path, remote_path):
@@ -98,8 +104,12 @@ def test_exec_result_maps_failure_and_timeout(sdk, checkout):
     executor.run(["true"], cwd=checkout, timeout=10)  # provision the sandbox
     sandbox = sdk.created[0]["sandbox"]
     sandbox.next_result = SimpleNamespace(
-        exit_code=124, stdout="", stderr="killed",
-        duration_ms=1, truncated=False, timed_out=True,
+        exit_code=124,
+        stdout="",
+        stderr="killed",
+        duration_ms=1,
+        truncated=False,
+        timed_out=True,
     )
 
     result = executor.run(["sleep", "999"], cwd=checkout, timeout=10)
@@ -111,7 +121,9 @@ def test_exec_result_maps_failure_and_timeout(sdk, checkout):
 
 def test_argv_metacharacters_are_quoted_into_the_command(sdk, checkout):
     executor = SandboxesExecutor(provider="e2b")
-    executor.run(["rg", "-e", "x; rm -rf / && echo $HOME", "."], cwd=checkout, timeout=10)
+    executor.run(
+        ["rg", "-e", "x; rm -rf / && echo $HOME", "."], cwd=checkout, timeout=10
+    )
 
     command = sdk.created[0]["sandbox"].executed[-1]["command"]
     assert shlex.quote("x; rm -rf / && echo $HOME") in command
@@ -181,8 +193,10 @@ def test_release_destroys_cached_sandboxes(sdk, checkout):
 
 
 def test_workspace_cleanup_destroys_the_sandbox(sdk, tmp_path):
-    head = tmp_path / "head"; base = tmp_path / "base"
-    head.mkdir(); base.mkdir()
+    head = tmp_path / "head"
+    base = tmp_path / "base"
+    head.mkdir()
+    base.mkdir()
     (head / "a.py").write_text("x=1\n")
     ws = Workspace(root=str(tmp_path), head_dir=str(head), base_dir=str(base))
 

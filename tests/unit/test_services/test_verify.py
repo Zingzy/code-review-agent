@@ -77,9 +77,7 @@ class TestConsistencyNode:
             # index 0 is the PR-level question; per-file issues follow
             pr_level_issues=[issue("pr question", is_question=True)],
         )
-        review = ConsistencyReview(
-            cross_file_issues=[CROSS], duplicate_indexes=[2]
-        )
+        review = ConsistencyReview(cross_file_issues=[CROSS], duplicate_indexes=[2])
         state["llm_service"].structured = AsyncMock(return_value=review)
 
         result = await workflow.consistency_node(state)
@@ -99,9 +97,7 @@ class TestConsistencyNode:
     @pytest.mark.asyncio
     async def test_cross_file_issue_for_unanalyzed_file_creates_entry(self):
         workflow = AIWorkflow.__new__(AIWorkflow)
-        state = make_state(
-            analysis_results=[{"file_path": "a.py", "issues": []}]
-        )
+        state = make_state(analysis_results=[{"file_path": "a.py", "issues": []}])
         review = ConsistencyReview(cross_file_issues=[CROSS])
         state["llm_service"].structured = AsyncMock(return_value=review)
 
@@ -116,9 +112,7 @@ class TestConsistencyNode:
         state = make_state(
             analysis_results=[{"file_path": "a.py", "issues": [issue("first")]}]
         )
-        state["llm_service"].structured = AsyncMock(
-            return_value=ConsistencyReview()
-        )
+        state["llm_service"].structured = AsyncMock(return_value=ConsistencyReview())
 
         await workflow.consistency_node(state)
 

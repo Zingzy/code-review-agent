@@ -104,9 +104,7 @@ class TestKBSearch:
         fts_only = chunk_row(uuid4(), symbol="cold")
         session = make_session([[fts_only, both], [], [both], [], []])
 
-        hits = await kb_search(
-            session, REPO_ID, "greet", query_embedding=[0.1, 0.2]
-        )
+        hits = await kb_search(session, REPO_ID, "greet", query_embedding=[0.1, 0.2])
 
         assert hits[0]["symbol_or_claim"] == "hot"
 

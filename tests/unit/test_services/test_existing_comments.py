@@ -232,9 +232,7 @@ class TestWorkflowThreading:
 
         workflow.graph = SimpleNamespace(ainvoke=fake_ainvoke)
 
-        await workflow.run(
-            {"title": "t"}, [], existing_comments=EXISTING
-        )
+        await workflow.run({"title": "t"}, [], existing_comments=EXISTING)
 
         assert captured["existing_comments"] == EXISTING
 

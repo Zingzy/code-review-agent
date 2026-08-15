@@ -77,9 +77,7 @@ async def test_brief_context_reaches_each_lens_call():
     recorder = CallRecorder()
     state["llm_service"].analyze_code = recorder
 
-    await workflow.analyze_files_node(
-        state, max_concurrency=2, lenses=["correctness"]
-    )
+    await workflow.analyze_files_node(state, max_concurrency=2, lenses=["correctness"])
 
     _, _, kwargs = recorder.calls[0]
     assert kwargs["brief_context"] == {
@@ -104,9 +102,7 @@ async def test_default_lenses_come_from_config(monkeypatch):
 
     await workflow.analyze_files_node(state)
 
-    assert [(path, lens) for path, lens, _ in recorder.calls] == [
-        ("f0.py", "tests")
-    ]
+    assert [(path, lens) for path, lens, _ in recorder.calls] == [("f0.py", "tests")]
 
 
 @pytest.mark.asyncio
@@ -116,9 +112,7 @@ async def test_unknown_lens_fails_loudly():
     state["llm_service"].analyze_code = CallRecorder()
 
     with pytest.raises(ValueError, match="bogus"):
-        await workflow.analyze_files_node(
-            state, max_concurrency=2, lenses=["bogus"]
-        )
+        await workflow.analyze_files_node(state, max_concurrency=2, lenses=["bogus"])
 
 
 def make_service(mock_create) -> LLMService:

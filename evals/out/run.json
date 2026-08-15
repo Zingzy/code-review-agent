@@ -1,0 +1,1052 @@
+{
+  "api_base": "http://localhost:8000",
+  "started_at": "2026-08-12T22:22:27.823992+00:00",
+  "ran": 14,
+  "failed": 0,
+  "skipped": [],
+  "results": [
+    {
+      "repo_url": "https://github.com/agronholm/anyio",
+      "pr_number": 1153,
+      "succeeded": true,
+      "findings": [
+        {
+          "path": "src/anyio/_backends/_asyncio.py",
+          "line": 909,
+          "description": "In create_task(), the coroutine-type check is performed, then the task-group-active check. In start_soon() (abc/_tasks.py), call_for_coroutine(func, args) is invoked and the resulting coroutine object is created (running func(*args) synchronously up to its first await) before create_task() ever checks whether the group is active/entered. If the group is inactive, create_task() closes the freshly-created coroutine and raises RuntimeError, but any synchronous side effects performed by func() before its first suspension point have already occurred. The old _spawn() checked '_entered/_active' before ever calling func(*args), so this changes error/side-effect ordering for start_soon() when the group is not active.",
+          "severity": "medium",
+          "is_question": true
+        },
+        {
+          "path": "src/anyio/_backends/_asyncio.py",
+          "line": 985,
+          "description": "In start(), when awaiting `future` raises, the handler only cancels/waits on the handle when `handle.status is TaskHandle.Status.PENDING`. But by the time the future's exception propagates, the underlying task's cancel_scope may already be cancelled (status == CANCELLING) while the task itself has not finished yet. In that case the old code unconditionally called task.cancel() and awaited the task (suppressing CancelledError) so start() would not return until the child task had actually stopped. The new code skips handle.cancel()/handle.wait() whenever status isn't exactly PENDING, so if the task is already CANCELLING when the future fails, start() re-raises immediately without waiting for the child task to finish, breaking the guarantee that start() only returns after the spawned task has fully stopped.",
+          "severity": "high",
+          "is_question": false
+        },
+        {
+          "path": "src/anyio/_backends/_asyncio.py",
+          "line": 927,
+          "description": "The new `create_task()` closes the coroutine (`coro.close()`) before raising RuntimeError when the task group is inactive. There is no test verifying that the passed-in coroutine is actually closed (not left dangling, which would trigger a 'coroutine was never awaited' RuntimeWarning) when `create_task` is called against an inactive/closed task group. `test_already_closed`/`test_start_already_closed` only test `start_soon`/`start`, not the new `create_task` API's error path.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "src/anyio/_backends/_asyncio.py",
+          "line": 1024,
+          "description": "The exception handling in `start()` was changed from `except CancelledError` to a broad `except BaseException`, and the cancellation logic is now gated on `handle.status is TaskHandle.Status.PENDING` rather than unconditionally cancelling+awaiting the task. This changes behavior for non-CancelledError exceptions raised while awaiting `future` (e.g. if `future.set_exception()` is called with some other exception from `task_done`) — previously such exceptions would propagate directly without touching the task; now they go through the same handle.cancel()/wait() path when status is PENDING. There's no test that exercises `start()` awaiting `future` and having it raise a non-CancelledError exception while the handle is still PENDING (i.e. verifying the new shielded-cancel-and-wait branch triggers correctly for exceptions other than cancellation, and does not trigger for exceptions delivered by `task_status_future.set_exception(exc)` after the handle is no longer PENDING).",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "src/anyio/_backends/_asyncio.py",
+          "line": 1030,
+          "description": "The new `return_handle=True` path sets `handle._start_value = future.result()` directly (reaching into a private attribute of TaskHandle from within the asyncio backend) instead of going through a public API. There's no test asserting that `handle.start_value` (the public property, per test_start_return_handle_success which asserts `handle.start_value == 3`) stays consistent if `TaskHandle._start_value`'s internal representation changes, nor a test that calls `tg.start(..., return_handle=True)` where `task_status.started()` is called with no value (`None`), to verify `start_value` defaults/behaves correctly in that combination (only `test_start_no_value` tests `return_handle=False` for the no-value case, and `test_start_return_handle_success`/`test_start_return_handle_cancel` only test with an explicit value of 3).",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "src/anyio/_core/_tasks.py",
+          "line": 264,
+          "description": "`__init__` now accepts `name: object` and does `self._name = str(name)` when `name is not None`. Previously `name` was `str | None` and falsy strings (e.g. an explicitly passed empty string \"\") fell back via `name or coro.__qualname__`. Now an empty string is preserved as the task's name instead of falling back to the qualname, since the check changed from truthiness (`name or ...`) to `is not None`. This is a subtle behavior change: passing `name=\"\"` used to yield the qualname-derived name, now yields an empty-string name. Whether this is desired isn't discussed in the PR description, and it silently changes behavior for existing callers that (perhaps inadvertently) pass an empty string.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "src/anyio/_core/_tasks.py",
+          "line": 286,
+          "description": "`del self` inside `_run_coro`'s `finally` block does not break any reference cycle. `del self` merely deletes the local name binding within this stack frame; it does not remove the object from the enclosing closure, from `_current_task_handle`, from any callers holding a reference to `handle`, or from the task object itself (asyncio's Task holds a reference to its coroutine object, which holds a reference to this frame's locals until the frame is garbage collected, but deleting a local variable named `self` while other references to the same object exist anywhere does nothing to break a cycle). Since `_run_coro` is a bound coroutine method (`handle._run_coro()`), the coroutine's frame keeps a reference to `self` regardless, and this local `del` only takes effect after the `finally` block if `self` were referenced later in the function (it isn't), so it doesn't accomplish anything and the comment is misleading. If a genuine cycle exists (e.g., handle -> coroutine frame -> handle attribute), `del self` can't break it since the frame itself continues to exist as it's still executing (in the finally block).",
+          "severity": "high",
+          "is_question": false
+        },
+        {
+          "path": "src/anyio/_core/_tasks.py",
+          "line": 289,
+          "description": "The diff adds `del self  # Break the reference cycle` inside `_run_coro`'s `finally` block, but no test exercises this specific refcycle-breaking behavior for TaskHandle itself. The existing `TestRefcycles` class in tests/test_taskgroups.py (e.g. test_exception_refcycles_parent_task, test_exception_refcycles_base_error) only checks that exceptions/cancel_scope don't leak references via TaskGroup/CancelScope machinery — none of them create a TaskHandle via create_task/start_soon/start and then assert (via gc.get_referrers) that the handle or its bound method frame is collected after the task finishes. Since this line is explicitly introduced to fix a reference cycle, its absence of a regression test means a future refactor could silently reintroduce the cycle without any test catching it.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "src/anyio/_core/_tasks.py",
+          "line": 384,
+          "description": "The new `start_value` property's RuntimeError path (accessing `start_value` on a TaskHandle that was NOT started via `TaskGroup.start(..., return_handle=True)` — e.g. one obtained from `create_task()` or `start_soon()`) is not covered by any test. All existing tests that touch `start_value` (test_start_return_handle_success, test_start_return_handle_cancel, and the one at line 162) only exercise the success path where `_start_value` is set.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "src/anyio/abc/_tasks.py",
+          "line": 144,
+          "description": "start_soon() is now implemented generically as `self.create_task(call_for_coroutine(func, args), name=final_name)`, calling `func(*args)` eagerly (inside call_for_coroutine) before `create_task()` performs its \"is task group active\" check. In both backend implementations, `create_task()` checks `self._entered`/`self.cancel_scope._active` and calls `coro.close()` then raises RuntimeError if inactive — but by that time `func(*args)` has already been invoked, meaning any side effects of just calling `func` (e.g., synchronous code that runs before the first await, such as argument validation, or generator-based coroutine creation with side effects) will have executed even though the task never actually starts running. Previously, argument application happened inside `_spawn` for asyncio (`func(*args, **kwargs)`) or was deferred to `nursery.start_soon` for trio (which invokes the coroutine function itself), so this ordering issue existed to a similar degree for asyncio previously too. However, for the trio backend, `start_soon()` previously delegated entirely to `self._nursery.start_soon(func, *args, name=name)` which invokes `func(*args)` internally only if the nursery is open; now `call_for_coroutine(func, args)` is invoked directly in the generic start_soon *before* `create_task()`'s active check for the trio backend runs, so `func(*args)` executes even when the task group/nursery is inactive, unlike before where trio's nursery itself would raise before calling func. This is a behavior change: eager coroutine creation now happens unconditionally before the liveness check, in both backends, which could execute unwanted side effects (or leak an un-awaited coroutine requiring the `coro.close()` cleanup in create_task, which does correctly close it) when start_soon is called on an inactive group.",
+          "severity": "high",
+          "is_question": false
+        },
+        {
+          "path": "src/anyio/abc/_tasks.py",
+          "line": 158,
+          "description": "The new `start()` overloads type return_handle as `Literal[False] = ...` (defaulting to Any) and `Literal[True]` for the True overload, returning `TaskHandle[T_co, Any]` — but the actual runtime implementation's return type when `return_handle=True` returns a `TaskHandle[T_co]` whose second type parameter (T_startval) is not actually bound to `Any`; per `_core/_tasks.py`, `TaskHandle` is `Generic[T_co, T_startval]`, and `_start_value: T_startval` is set post-hoc via `handle._start_value = start_value/future.result()`. The overload declaring `TaskHandle[T_co, Any]` erases the real start-value type inferred from the callable's return type via task_status generics, silently discarding type information that a more precise signature could have preserved (e.g., `TaskHandle[T_co, T_contra]`) — this is a typing/documentation-accuracy concern rather than a runtime defect and is likely a deliberate simplification, not a defect per se.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "src/anyio/abc/_tasks.py",
+          "line": 143,
+          "description": "start_soon() now returns a TaskHandle instead of None (a behavior change reflected in the docstring '.. versionchanged:: 4.14.0'). Only one test (test_task_from_asyncgen_asend at line 2270) exercises the return value of start_soon() and only checks `.name`. There's no test verifying that the handle returned by start_soon() behaves like the one from create_task() for the full API surface newly relied upon here (e.g. `await handle` for return value, `.cancel()`, `.status`, exception propagation) specifically through the start_soon() code path (as opposed to create_task() which has dedicated tests around lines 2063-2255).",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "src/anyio/abc/_tasks.py",
+          "line": 105,
+          "description": "In abc/_tasks.py, create_task() became an @abstractmethod (with previously-shared logic pushed into each backend), and start_soon() is now @final on the base class, implemented purely by delegating to self.create_task(). This means any third-party TaskGroup implementation (outside the built-in asyncio/trio backends) that previously only needed to implement start_soon() and start() now MUST also implement create_task(), since the base class's final start_soon() depends on it. This is a breaking API contract change for custom TaskGroup implementers that isn't called out anywhere in docs or versionhistory.rst.",
+          "severity": "high",
+          "is_question": false
+        },
+        {
+          "path": "src/anyio/from_thread.py",
+          "line": 68,
+          "description": "abc/_tasks.py's start() overloads and both backend implementations now support `return_handle=True`, giving TaskGroup a rich TaskHandle-returning API for both start() and start_soon(). However, from_thread.py's BlockingPortal.start_task()/start_task_soon() (and its Callable[..., Awaitable]-based signatures) were not updated to expose any TaskHandle/return_handle capability, and only run()'s type annotation was narrowed to Coroutine. This creates an inconsistency where TaskGroup gained handle-returning start()/start_soon(), but the analogous thread-portal task-starting API did not, with no documentation clarifying whether this asymmetry is intentional.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "tests/test_taskgroups.py",
+          "line": 2264,
+          "description": "test_task_from_asyncgen_asend added a new capability (spawning tasks from `async_generator.asend()` objects rather than plain coroutines) and asserts differing `handle.name` values depending on the `create_task`/`start_soon` code path (`'<async_generator_asend object at ...'` vs `'async_generator.asend'`). This is a good addition, but it only covers the success path; there's no test for cancelling or awaiting the failure/cancellation of an asend()-based task, and no test for calling `tg.start()` (not just `create_task`/`start_soon`) with a non-standard coroutine-like object such as an asend() result, even though `call_for_coroutine`'s isinstance(coro, Coroutine) check is exercised elsewhere only for plain coroutines.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "docs/tasks.rst",
+          "line": 211,
+          "description": "docs/tasks.rst's new 'Getting a task handle from start()' example uses `task_status: TaskStatus[int] = TASK_STATUS_IGNORED` but only imports `TaskStatus` from `anyio.abc`; `TASK_STATUS_IGNORED` is never imported, so the example code as written would raise a NameError if run.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "docs/versionhistory.rst",
+          "line": 37,
+          "description": "docs/versionhistory.rst documents the create_task() addition, start_soon()/start() TaskHandle changes, and the Awaitable->Coroutine narrowing, but does not mention the new `context` keyword argument added to TaskGroup.create_task() (abc/_tasks.py, _asyncio.py, _trio.py) even though docs/tasks.rst documents it under a context-propagation section. The changelog entry list should include a note about the `context` parameter for completeness/consistency with the docs.",
+          "severity": "medium",
+          "is_question": false
+        }
+      ],
+      "error": null,
+      "duration_s": 792.48
+    },
+    {
+      "repo_url": "https://github.com/agronholm/anyio",
+      "pr_number": 1217,
+      "succeeded": true,
+      "findings": [
+        {
+          "path": "src/anyio/_backends/_asyncio.py",
+          "line": 596,
+          "description": "The new `test_no_spin_on_done_task_in_cancel_scope` test only covers the case where the cancel scope's `_tasks` set contains solely the one finished (host) task. It doesn't exercise the mixed scenario the review brief specifically calls out as needing verification: a scope containing both a done task and a still-pending task. Since `continue` is executed before `should_retry = True` only for done tasks, a pending task in the same set should still set `should_retry = True` and cause a retry/cancel delivery to the pending task. There is no test asserting that legitimate retries still happen when a mix of done and pending tasks coexist in `self._tasks`, so a regression that also skips pending tasks (or otherwise breaks retry semantics in the mixed case) would not be caught.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "src/anyio/_backends/_asyncio.py",
+          "line": 596,
+          "description": "The new regression test asserts `scope._cancel_handle is None` and `spy.assert_called_once()` after polling with 5 checkpoints, but it does not assert on CPU/scheduling cost quantitatively (e.g. bounding the number of `call_soon` reschedules) the way the sibling test `test_cancel_with_nested_task_groups` does with `assert len(outer_cancel_spy.call_args_list) < 10`. Relying on `assert_called_once()` combined with a fixed loop of 5 checkpoints could pass even if the fix only reduces (but doesn't eliminate) the spin, as long as it happens to stabilize within 5 iterations, weakening the guarantee that this specific bug (infinite reschedule) is fully fixed rather than merely mitigated.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "src/anyio/_backends/_asyncio.py",
+          "line": 595,
+          "description": "The fix depends on the `task.done()` check running before `should_retry = True` is set for that task, since that's exactly what stops the infinite call_soon rescheduling from #1111. The added comment only cites the issue number but doesn't explain *why* the ordering (checking done-ness before arming should_retry) is essential. A future edit that reorders this block (e.g. merges the done-check into the later `_task_started`/`must_cancel` branch) could silently reintroduce the CPU-spin bug without any test failure hinting at why. Could you make the comment explicit that the placement here (before should_retry is set) is what prevents the spin, not just that done tasks are skipped?",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "tests/test_taskgroups.py",
+          "line": 396,
+          "description": "The new regression test only covers the case where the abandoned scope's *host task* is done (via `EditableCancelScope().__enter__()` returning immediately, then the owning task finishing). The actual fix in `_deliver_cancellation` (per the base diff) adds a `task.done()` skip check inside the loop over `self._tasks` generically — this applies to *any* task in the scope's `_tasks` set, not just the host task, and also matters for nested `_child_scopes`. The new test doesn't exercise a scenario with a spawned child task (e.g. via `start_soon`) that finishes while its containing (possibly nested/misnested) scope is still cancelled, nor does it cover the child-scope recursion path (`_deliver_cancellation` called recursively on `self._child_scopes`) with a done task inside a nested scope. Since the fix touches a loop shared by both host-task and ordinary child-task cases, and by nested scopes reached via recursion, the regression coverage is narrower than the actual behavior change.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "docs/versionhistory.rst",
+          "line": 37,
+          "description": "The versionhistory.rst entry describes the fix as addressing CPU spin 'including improper cancel scope nesting', but neither the code comment in _asyncio.py nor the test docstring in test_taskgroups.py explicitly tie the fix to a general 'improper nesting' scenario beyond the single abandoned-scope case tested; the changelog wording is broader than what is actually verified by the test suite.",
+          "severity": "low",
+          "is_question": false
+        }
+      ],
+      "error": null,
+      "duration_s": 281.03
+    },
+    {
+      "repo_url": "https://github.com/agronholm/anyio",
+      "pr_number": 1269,
+      "succeeded": true,
+      "findings": [
+        {
+          "path": "src/anyio/_backends/_asyncio.py",
+          "line": 1451,
+          "description": "The new regression test `test_close_after_cancelled_io` only exercises `UNIXSocketStream` (via `connect_unix`/`create_unix_listener`). The `_RawSocketMixin.aclose()` fix being reviewed is shared by `UNIXSocketStream`, `UNIXDatagramSocket`, and `ConnectedUNIXDatagramSocket`, all of which set `_receive_future`/`_send_future` via `_wait_until_readable`/`_wait_until_writable` in the exact same way. The datagram socket classes (tested in `TestUNIXDatagramSocket` and `TestConnectedUNIXDatagramSocket`) have no equivalent 'close after cancelled I/O' test, so the same race (InvalidStateError from set_result on an already-done future) remains unexercised for those classes even though the fixed code path is common (`_RawSocketMixin.aclose`).",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "src/anyio/_backends/_asyncio.py",
+          "line": 1466,
+          "description": "The new test's comment 'Closing may wake the operation before cancellation reaches it' combined with `suppress(ClosedResourceError)` around the operate() coroutine means the test does not assert which of the two race outcomes (cancellation-wins vs close-wins) actually occurred in a given run; it only checks that the overall `aclose()`/task group teardown does not raise `InvalidStateError`. Because the exception is silently suppressed, if the guard `not future.done()` were removed (reverting the fix) the test's ability to fail deterministically depends on timing, and there's no assertion pinning down that the future was actually done (cancelled) at the time `aclose()` ran the vulnerable code path.",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "src/anyio/_backends/_asyncio.py",
+          "line": 1447,
+          "description": "The change guards `_receive_future.set_result(None)` with `not future.done()` but doesn't explain why this can happen (a future being done but its `add_done_callback` cleanup not yet having run, since callbacks are scheduled via `call_soon` rather than run synchronously). A reader unfamiliar with asyncio's callback scheduling could easily mistake this guard as redundant/defensive-only, since `self._receive_future`/`self._send_future` are nulled out in the `callback` inside `_wait_until_readable`/`_wait_until_writable` once the future completes. Would a short comment noting that `Future.set_result` on an already-done future raises `InvalidStateError`, and that this can occur here because the future's completion callback (which clears the attribute) runs asynchronously via `call_soon`, help future readers avoid re-introducing the race or reverting the guard as dead code?",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "src/anyio/_backends/_asyncio.py",
+          "line": 1447,
+          "description": "Is checking `not future.done()` before calling `set_result(None)` the simplest fix, or would wrapping the `set_result` call in a `try/except asyncio.InvalidStateError: pass` (as is done elsewhere in this same file, e.g. lines 733-738, 2921, 2974, 3019, 3041) be more consistent with the codebase's established idiom for this exact problem, and thus clearer to reviewers already familiar with that pattern?",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "tests/test_sockets.py",
+          "line": 1476,
+          "description": "The new test only asserts that the ExceptionGroup/crash does NOT occur implicitly (by not raising), but it never explicitly asserts that no InvalidStateError propagated or was logged. Since the whole point of the fix is to prevent `asyncio.InvalidStateError` raised from an unretrieved-exception context (similar to test_unretrieved_future_exception_server_crash, which explicitly captures `caplog` and asserts no unexpected log line), this test provides much weaker evidence that the race is actually fixed versus merely 'no exception propagated to the awaiting task'. Without asyncio's default exception handler / caplog check, a regression that logs 'Exception in callback' silently (which is exactly how InvalidStateError manifests when set inside a done-callback or reader/writer callback) could go undetected.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "tests/test_sockets.py",
+          "line": 1478,
+          "description": "The test wraps listener/task-group setup in a bare `try/finally` with `client = None` sentinel rather than using an `async with` on the client stream (as most other tests in this file do, e.g. `test_close_during_receive`). This is presumably needed because `connect_unix` happens inside the task group body and must be closed regardless of whether the group raises, but it stands out as more verbose/manual than the surrounding style.",
+          "severity": "low",
+          "is_question": true
+        }
+      ],
+      "error": null,
+      "duration_s": 270.9
+    },
+    {
+      "repo_url": "https://github.com/encode/httpx",
+      "pr_number": 3367,
+      "succeeded": true,
+      "findings": [
+        {
+          "path": "httpx/_content.py",
+          "line": 179,
+          "description": "encode_json now sets ensure_ascii=False, which means json.dumps can emit raw non-ASCII UTF-8 bytes (e.g. accented characters, emoji) in the body. However, the Content-Type header set on line 181 remains the bare 'application/json' with no explicit charset parameter. While UTF-8 is the default/implied encoding for JSON per RFC 8259, and body.encode('utf-8') correctly encodes the non-ASCII text, previously with ensure_ascii=True the payload was pure ASCII so the missing charset was inconsequential. Now that raw multi-byte UTF-8 sequences can appear in the wire body, any downstream consumer, proxy, or test harness that inspects/logs the Content-Type header without assuming a default charset could mis-decode the body. This isn't a hard httpx bug (RFC 8259 mandates UTF-8 for JSON) but is a real behavioral change introduced by this diff worth flagging since previous byte-for-byte safety (ASCII-only) is now removed.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "httpx/_content.py",
+          "line": 176,
+          "description": "The change silently alters the JSON encoding behavior for every request built via json=..., including now raising ValueError for NaN/Infinity where previously these were serialized as literal Infinity/NaN/-Infinity tokens. Existing user code that intentionally sends float('nan') or float('inf') in a JSON payload (previously accepted, if non-standard) will now raise an uncaught ValueError from encode_json, propagating out of Request/Client construction. This is a functional/breaking regression for any caller relying on the previous lenient behavior, even though it matches the PR's stated intent.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "httpx/_content.py",
+          "line": 176,
+          "description": "Is inlining three keyword arguments directly into the single json_dumps() call the simplest correct fix, or would a plain module-level constant be clearer for future readers who need to see all JSON-encoding policy in one place? As written it's already minimal — no new abstraction, class, or indirection was added — so the change appears appropriately sized; no further complexity reduction seems warranted here.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "httpx/_content.py",
+          "line": 177,
+          "description": "The diff changes the byte-level output of every JSON-encoded request body (e.g. spaces after ':' and ',' are removed, non-ASCII is no longer escaped), which affects `Content-Length` computation and any code/tests relying on the previous verbose format. The existing test `tests/test_content.py::test_json_content` was updated to assert the new compact body (`b'{\"Hello\":\"world!\"}'`, length 18) but this is a silent behavior change for the wire format of *all* JSON requests. There is no test asserting `Content-Length` is recomputed consistently for the general `encode_request`/`Request.headers` path with more complex payloads (nested dict, list, unicode) beyond the standalone `encode_json` unit tests added at lines 490-523 — those bypass `Request`/`Content-Length` header validation entirely.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "httpx/_content.py",
+          "line": 512,
+          "description": "test_allow_nan_false only checks that encode_json raises ValueError for NaN and Infinity, but does not verify -Infinity, and does not verify that a normal finite float (e.g. 1.5) still encodes correctly after allow_nan=False is added, leaving a gap in coverage for the boundary between 'valid float' and 'rejected float'.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "httpx/_content.py",
+          "line": 176,
+          "description": "The three new keyword arguments to json_dumps bundle two distinct motivations (ensure_ascii/separators for compactness, allow_nan for JSON-spec conformance) with no comment explaining the rationale. In particular, allow_nan=False is a behavior change: payloads containing float('nan')/inf/-inf that previously encoded successfully will now raise ValueError from json.dumps. A future reader debugging that ValueError, or a maintainer revisiting this line, has no indication from the code why these specific flags were chosen or that this is an intentional stricter-than-default behavior tied to issue #3363.",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "tests/client/test_auth.py",
+          "line": 746,
+          "description": "The expected value is a hand-written JSON string literal ('{\"auth\":\"xyz\"}') representing the inner response body re-serialized via encode_json's new compact separators. Nothing in the test ties this literal's exact spacing to the encode_json(separators=(',', ':')) change, so a reader encountering a string-mismatch failure here later (e.g. if formatting changes again) may not immediately understand why the assertion is spacing-sensitive.",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "tests/models/test_requests.py",
+          "line": 68,
+          "description": "The updated assertion in test_json_encoded_data (b'{\"test\":123}') only re-verifies the compact-separator behavior with ASCII-only, non-NaN data. The PR's actual behavioral change also includes ensure_ascii=False (non-ASCII passthrough) and allow_nan=False (rejecting NaN/Infinity), but this file's json-related tests never exercise those cases — they only touch the separators aspect via a numeric key/value pair that would look identical with either separators=(', ', ': ') or (',', ':') minus whitespace. The separators-only change is adequately covered elsewhere (tests/test_content.py::test_separators_for_compact_json), but this file adds no case with a non-ASCII string value or a NaN/Infinity float going through httpx.Request(json=...), so behavior change on the Request-level encoding path specifically for ensure_ascii/allow_nan remains unexercised at this layer.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "tests/models/test_responses.py",
+          "line": 81,
+          "description": "tests/models/test_responses.py replaces a direct dict equality assertion with a str(repr) comparison, while every other updated test in this PR (test_content.py, test_requests.py, test_auth.py, test_main.py) keeps direct equality/bytes comparisons and only adjusts the literal for the new compact separators. This is an inconsistent testing approach introduced in just one file for no stated reason related to the PR's encode_json change.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "tests/test_content.py",
+          "line": 501,
+          "description": "test_separators_for_compact_json only tests a dict with a single nesting level (string values and a flat list of ints). It doesn't cover the case of nested objects/dicts, which is arguably the primary case #3363's 'more compact list and object representations' language refers to. There's no assertion demonstrating compactness for nested dict-in-dict JSON (e.g. no space after '{' for nested objects), leaving that edge case unexercised.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "tests/test_content.py",
+          "line": 489,
+          "description": "`test_ensure_ascii_false_with_french_characters` only asserts that the substring 'ça va' is present in the output rather than asserting the full expected compact JSON string (as the sibling `test_separators_for_compact_json` does). This makes the test weaker than necessary and inconsistent in style with the adjacent test — was a full equality check intentionally avoided here, or would asserting the exact expected string (e.g. '{\"greeting\":\"Bonjour, ça va ?\"}') be clearer and stronger?",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "tests/test_content.py",
+          "line": 511,
+          "description": "`test_allow_nan_false` builds `data_with_nan` and `data_with_inf` but never differentiates the two cases in the assertion message or comment, testing both NaN and Infinity in one test function with duplicated with-blocks. Was combining NaN and Infinity into a single test intentional, or would two separate, named tests (`test_allow_nan_false_nan`, `test_allow_nan_false_infinity`) better communicate that these are two distinct JSON-spec violations being guarded against?",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "tests/test_content.py",
+          "line": 238,
+          "description": "encode_json is also used by encode_response (response-side JSON encoding), but the new ensure_ascii/separators/allow_nan behavior is only exercised/tested via request-encoding tests (tests/test_content.py's new unit tests call encode_json directly, and Request-based tests). No test anywhere in the change-set verifies httpx.Response(json=...) still works correctly or that allow_nan=False raises for a Response body, leaving the response-side call site of the same function unverified despite behaving identically.",
+          "severity": "medium",
+          "is_question": false
+        }
+      ],
+      "error": null,
+      "duration_s": 411.74
+    },
+    {
+      "repo_url": "https://github.com/pallets/click",
+      "pr_number": 3473,
+      "succeeded": true,
+      "findings": [
+        {
+          "path": "src/click/core.py",
+          "line": 3506,
+          "description": "Argument.__init__ reads attrs.get(\"deprecated\", False) and builds self.help before calling super().__init__(). super().__init__ (Parameter.__init__) performs the __debug__ check that raises ValueError when required and deprecated are both truthy. This means the new help-construction logic (cleandoc + label appending) runs and self.help is assigned even in the case that will subsequently raise ValueError from the parent constructor. This is wasted work rather than a functional defect visible to callers, but it means the argument's help attribute is fully computed before validation, unlike Option, where the same deprecated-label logic runs after super().__init__() decides required via computed attrs. Verify that this ordering does not allow constructing an invalid half-initialized Argument that raises after self.help is already set as an instance attribute of an object that fails to fully construct.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "src/click/core.py",
+          "line": 3506,
+          "description": "In Argument.__init__, `deprecated = attrs.get(\"deprecated\", False)` reads the deprecated flag from attrs without popping it, and it is later passed on unchanged to `super().__init__(param_decls, required=required, **attrs)`. This mirrors Option's implementation and is consistent, so runtime behavior is correct: deprecated is used twice (once here to build help text, once inside Parameter.__init__ for its own bookkeeping), which is intended per the Option precedent.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "src/click/core.py",
+          "line": 3496,
+          "description": "Argument now raises TypeError if 'multiple' is in attrs, but this check runs before 'help' is computed. There's no test asserting the interaction of 'help' with the pre-existing 'multiple' rejection, nor a test for an Argument with nargs=-1 (multi-value) combined with a help string exercised through Command.format_help/get_help output (only to_info_dict is covered for nargs=-1+help in test_info_dict.py). The formatter rendering path (format_arguments -> write_dl) for a variadic argument's help text is never exercised end-to-end via CliRunner, so a regression in metavar formatting for multi-valued arguments with help (e.g. '[FOO]...' plus help text truncation/wrapping) would not be caught.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "src/click/core.py",
+          "line": 3477,
+          "description": "The get_help_record/format_arguments approach mirrors Option's help formatting almost verbatim (same section/write_dl mechanism), but introduces a new public method 'format_arguments' plus a new isinstance-based filtering branch in 'format_options'. This is a reasonable minimal design, but there's no test exercising a custom Command subclass overriding 'format_arguments' the way test_options.py exercises custom 'get_help_record' overrides for Option (lines ~1027, 1081 in test_options.py) — i.e., no test demonstrates/exercises the new format_arguments as an overridable extension point, even though it's documented as part of the format_help() call chain.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "src/click/core.py",
+          "line": 3466,
+          "description": "The docstring addition documents only `:param help: the help string.` with a versionchanged note, but doesn't mention the new interaction where format_options now excludes Argument params, and format_arguments only shows a row when help/deprecated info is present (arguments without help remain entirely invisible in --help, unlike Options which always show something once help_option's own record logic runs). A reader of Argument's docstring might reasonably ask: does setting `deprecated=True` without `help` cause the argument to appear in the new 'Positional arguments' section by itself, and is that intentional/documented anywhere near the constructor?",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "src/click/core.py",
+          "line": 3470,
+          "description": "docs/arguments.md and docs/documentation.md now both document `help` on click.argument, but CHANGES.rst versionchanged note in core.py says '.. versionchanged:: 8.5' while CHANGES.rst entry is placed under 'Unreleased' without specifying the version number explicitly matching 8.5 - potential drift if release version differs from 8.5.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "src/click/core.py",
+          "line": 3506,
+          "description": "Argument.__init__ builds self.help (including the deprecated-label concatenation) using attrs.get('deprecated', False) before calling super().__init__(). If super().__init__() raises (e.g. ValueError when required and deprecated are both true, per Parameter's __debug__ check), the object is left partially constructed with self.help already set as an instance attribute but no other Parameter attributes initialized. This mirrors a candidate already flagged (index 5) but is confirmed here as a real cross-cutting risk since Option's analogous code performs the same deprecated-label computation only after super().__init__() decides the final attrs, per the diff context. This is an actual inconsistency between how Option and Argument order their deprecated/help logic relative to super().__init__(), not just organizational preference.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "tests/test_arguments.py",
+          "line": 331,
+          "description": "test_argument_help_optional_metavar sets `default=\"\"` with `required=False` and does not exercise cli invocation (i.e., doesn't verify runtime behavior with the empty default, only --help). This isn't wrong, but the test's use of default=\"\" together with required=False duplicates required=False (already implies optional metavar) without adding meaningful coverage of the default value interacting with argument help; it doesn't verify a defect but also doesn't validate what its name implies as thoroughly as it could regarding metavar formatting for defaults without required=False.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "tests/test_arguments.py",
+          "line": 322,
+          "description": "test_argument_help_options_only_no_arguments_section only exercises a command whose argument has no help set. It never checks the interaction between multiple arguments where some have help and others don't (e.g. a command with two arguments where only one sets help='...'). Given get_help_record() returns None only when self.help is None entirely, a per-argument mix isn't verified: does the 'Positional arguments:' section list only the args with help, or does adding help to one argument cause all sibling arguments to unexpectedly gain rows (or vice versa)? This is a new edge case introduced by the diff (partial help coverage among sibling Argument instances) that is left completely unexercised.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "tests/test_arguments.py",
+          "line": 349,
+          "description": "The diff adds help='...' text containing multiple words across two lines via inspect.cleandoc handling in Argument.__init__ (help = inspect.cleandoc(help) when help is truthy), mirroring behavior already unit-tested for to_info_dict in test_info_dict.py, but no test in test_arguments.py verifies that multi-line/indented help text passed to @click.argument(..., help=...) is correctly dedented/cleaned in the --help output (as opposed to the info_dict path). The new test_argument_help only uses a single-line string, so cleandoc's effect on the rendered help formatter output specifically is unexercised.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "tests/test_arguments.py",
+          "line": 305,
+          "description": "The change adds several new tests for the new `help=` parameter on `click.argument()` and the resulting 'Positional arguments:' help section, including ordering vs Options, optional metavar formatting, deprecated label combination, and no-leading-space edge case. The intent (mirroring the implementation review) is clear, but almost every assertion is a substring/`in` check against the raw `result.output` rather than parsing the formatted help into rows. Was a more structural assertion (e.g. splitting into lines/columns, or reusing a helper like the one in test_options.py that indexes into `get_help_record()`) considered, so that a change in indentation/wrapping doesn't silently make these tests pass or fail for the wrong reason?",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "tests/test_arguments.py",
+          "line": 411,
+          "description": "`test_deprecated_empty_help_no_leading_space` reaches directly for `click.Argument(...)` and calls `arg.get_help_record(ctx)[1]` instead of going through `runner.invoke` and `--help` like the other new tests in this file. Is this lower-level style intentional (e.g. to test the exact string without formatter wrapping), or could it be expressed via the CLI-invocation style used elsewhere for consistency, given the other tests in this same PR test the identical deprecated+help interaction through `--help` output?",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "tests/test_info_dict.py",
+          "line": 44,
+          "description": "Only NAME_ARGUMENT (help=None) is added to the shared fixtures used by test_parameter/test_command. There is no shared fixture (e.g. an ARGUMENT-with-help constant) exercised through the generic test_parameter/test_command parametrized tests, so the interaction between Argument.to_info_dict()'s help output and Command.to_info_dict()'s aggregation of multiple params (already covered ad-hoc in test_command_to_info_dict_multiple_arguments) is not verified via the main fixture-based test_command test for a Command/Group with a help-bearing argument. This leaves a gap where a regression in how to_info_dict is built for commands containing helped arguments could slip through the primary fixture-driven suite.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "tests/test_info_dict.py",
+          "line": 296,
+          "description": "test_argument_to_info_dict_help parametrizes an 'empty' case where help_in=\"\" and expects help_out==\"\", but this does not match the actual runtime behavior implemented in Argument.__init__ (src/click/core.py): the constructor only calls inspect.cleandoc(help) when `if help:` is truthy, so for an empty string it stays \"\" — that part is fine — but the interaction with deprecated handling (`help = f\"{help} {label}\" if help else label`) means an empty string is treated as falsy there too. The test only checks to_info_dict()['help'], not the deprecated-argument path, so the important behavior described in the PR intent ('Deprecated arguments without explicit help show a deprecation-only row') is not exercised by any test in this file when help_in is empty and deprecated=True is combined with to_info_dict (only get_help_record is tested elsewhere in test_arguments.py, not to_info_dict).",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "tests/test_info_dict.py",
+          "line": 305,
+          "description": "test_command_to_info_dict_multiple_arguments duplicates almost the same scenario already covered end-to-end by tests/test_arguments.py::test_argument_help and test_deprecated_usage_help_record, but only inspects to_info_dict()['params'] rather than actual --help rendering order for arguments. Given the PR's core feature is the rendering of an 'Arguments' section in --help, this info_dict-only test does not verify that Command.get_help() actually places multiple helped arguments in declaration order in the rendered help output; that ordering is only asserted at the info_dict level here.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "tests/test_info_dict.py",
+          "line": 292,
+          "description": "The test is named test_argument_to_info_dict_help and parametrizes over help_in/help_out to check inspect.cleandoc-style normalization (None, empty string, single line, multi-line dedent). The name doesn't hint that it's specifically testing whitespace/cleandoc normalization behavior rather than just 'help is stored'. Is the intent here primarily to lock in cleandoc formatting, and if so, would a name like test_argument_to_info_dict_help_cleandoc make that clearer at a glance?",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "tests/test_info_dict.py",
+          "line": 301,
+          "description": "test_argument_to_info_dict_nargs combines two unrelated assertions (nargs and help) in one test named after 'nargs' only, with help support seemingly tacked on. Why bundle the help assertion into a test whose name and stated purpose is about nargs, rather than asserting nargs behavior in isolation (already covered elsewhere) and keeping this test focused on help propagation with nargs=-1?",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "tests/test_info_dict.py",
+          "line": 316,
+          "description": "test_command_to_info_dict_multiple_arguments filters params by param_type_name == 'argument' to isolate src/dst from the auto-added help option, but doesn't assert anything about ordering relative to options or about the help option's own presence/position. Is filtering necessary here, or would asserting the full params list (as other tests in this file do, e.g. HELLO_COMMAND) make the ordering guarantee this test is meant to check more explicit and less indirect?",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "docs/documentation.md",
+          "line": 118,
+          "description": "docs/documentation.md's 'Documenting Arguments' section states the argument help is shown in the 'Positional arguments' section, matching core.py's new section title, and docs/arguments.md also references 'Positional arguments' - these are consistent. However, CHANGES.rst describes the feature as adding 'a Positional arguments section' while none of the doc files or docstring mention that arguments without any help (and without deprecation) remain entirely absent from --help output (i.e., no placeholder or fallback), which could confuse users following the docs literally that just adding @click.argument('name', help=...) always produces the section - this is fine when help is given, but the docs don't clarify behavior when only some sibling arguments in a command have help while others don't (partial section population), a behavior implemented in core.py.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "docs/documentation.md",
+          "line": 118,
+          "description": "docs/documentation.md still contains the sentence 'You can still document arguments in the command docstring, especially when you want to describe them in the main help text by name' but doesn't mention that mixing both `help=` and docstring documentation for the same argument could result in the argument being described twice (once in the new Positional arguments section, once in the free-form docstring text) with no guidance on which to prefer.",
+          "severity": "low",
+          "is_question": false
+        }
+      ],
+      "error": null,
+      "duration_s": 311.61
+    },
+    {
+      "repo_url": "https://github.com/pallets/click",
+      "pr_number": 3677,
+      "succeeded": true,
+      "findings": [
+        {
+          "path": "src/click/termui.py",
+          "line": 700,
+          "description": "The PR intent says `style()` should raise `ValueError` for invalid colors 'instead of allowing malformed input ... to pass through or fail with an unrelated exception type', implying it replaces a previous `TypeError`. Previously, calling `style(text, fg='badcolor')` raised `TypeError` (wrapped from `KeyError`); now it raises `ValueError` directly with no wrapping/re-raising at the `style()` call site. Was the removal of the try/except at the `style()` level (rather than keeping a translation layer to preserve `TypeError` for backward compatibility, or explicitly documenting the breaking change in the versionchanged note) an intentional API-breaking decision, and should the versionchanged note for 8.5 explicitly call out that catchers of `TypeError` need to switch to `ValueError`?",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "src/click/termui.py",
+          "line": 578,
+          "description": "The int branch now silently falls through to the final `raise ValueError` when the value is out of range (0-255) instead of raising inside the branch itself. Since the `if 0 <= color <= 255` check has no `else`, an out-of-range int (e.g. `color=300`) doesn't return in this branch, and execution reaches the trailing `raise ValueError` at the bottom of the function. This works correctly but is a bit indirect — was this fallthrough-to-bottom pattern intentional for conciseness, or would raising immediately in each branch (or restructuring as a chain of early returns with explicit range-check failure messages) be clearer to a reader tracing why a particular value failed?",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "src/click/termui.py",
+          "line": 572,
+          "description": "The function mixes `if isinstance(color, str) and color in _ansi_colors: ... elif isinstance(color, int) and not isinstance(color, bool): if 0 <= color <= 255: ...` — the inner `if` for int range checking is nested rather than combined into the elif condition (unlike the tuple branch, which combines all checks into one elif). This asymmetry between the int branch and the tuple branch (one uses a nested if, the other inlines everything into the elif) makes the two branches look structurally different despite serving analogous purposes. Was this an intentional stylistic choice, or would combining `0 <= color <= 255` into the elif condition (matching the tuple branch's style) make the two branches more visually consistent and easier to compare at a glance?",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "tests/test_utils/test_style.py",
+          "line": 105,
+          "description": "The new invalid-color test never exercises `secho()`, only `click.style()`, even though the PR description explicitly says the fix targets `style()`/`secho()` color argument handling together (secho() calls style() internally but has its own error-handling path historically prone to divergence). There's no test asserting that `click.secho(\"x\", fg=<invalid>)` also raises `ValueError` with 'Unknown color', so a regression where secho() catches/suppresses or re-wraps the exception differently would go unnoticed.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "tests/test_utils/test_style.py",
+          "line": 20,
+          "description": "The diff adds 16 new bright/reset color parametrize cases duplicating the existing pattern for fg/bg pairs (lines 20-38), which is fine for coverage, but the PR's stated goal is specifically about the `0`/falsy color bug and invalid-value validation. The bulk of new lines (bright_* and reset colors) aren't mentioned in the PR description as behavior changes — were these previously untested gaps unrelated to this fix, or is there a reason they needed to be added in this same PR? If unrelated to the fix, consider whether this expanded matrix belongs in a separate test-coverage PR to keep this change focused and easier to review against the described bug fix.",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "tests/test_utils/test_style.py",
+          "line": 22,
+          "description": "The new `({\"fg\": \"reset\"}, ...)` / `({\"bg\": \"reset\"}, ...)` cases reuse the string `\"reset\"` as a *color* name, which is unrelated to the pre-existing `reset` *parameter* of `style()` (a bool controlling whether a trailing reset code is appended) also exercised later in the same list (`{\"fg\": \"black\", \"reset\": False}`). Was it considered whether using the same word for two semantically different concepts in adjacent parametrize entries could confuse a reader skimming the table, or is this simply matching an existing ANSI color name and not worth flagging further?",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "tests/test_utils/test_style.py",
+          "line": 105,
+          "description": "secho() is mentioned in CHANGES.md as also being fixed/validated ('style() and secho() no longer silently drop...'), but secho() itself is not modified in termui.py in this diff (it presumably just forwards to style()), and no test in test_style.py or elsewhere exercises secho() with the same color edge cases (0, invalid values) to confirm the fix propagates through secho() as claimed by the changelog.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "CHANGES.md",
+          "line": 700,
+          "description": "The CHANGES.md entry and versionchanged note in termui.py both say invalid colors now raise ValueError, and the diff removes the try/except that translated KeyError into TypeError at the style() call sites. This is a backward-incompatible change for any caller (including click's own codebase or downstream users) that catches TypeError from style()/secho() on invalid colors, but neither CHANGES.md nor the versionchanged note mentions the change from TypeError to ValueError as a breaking change - only the '0 is not ignored' behavior is called out.",
+          "severity": "medium",
+          "is_question": false
+        }
+      ],
+      "error": null,
+      "duration_s": 261.22
+    },
+    {
+      "repo_url": "https://github.com/pallets/click",
+      "pr_number": 3695,
+      "succeeded": true,
+      "findings": [
+        {
+          "path": "src/click/__init__.py",
+          "line": 124,
+          "description": "click/__init__.py's module __getattr__ and click/utils.py's module __getattr__ both independently implement deprecation shims for the same two names (get_binary_stream, get_text_stream) with different warning message formats ('is deprecated and will be removed in Click 9.0.' vs \"'click.utils.{name}' is deprecated and will be removed in Click 9.0.\"). This duplicated, inconsistent implementation across two files increases the risk of drift (e.g. only one being updated when the removal actually happens in 9.0, or when adding a migration hint).",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "src/click/__init__.py",
+          "line": 124,
+          "description": "The new __getattr__ branches in click/__init__.py import 'warnings' relying on the module-level 'import warnings' added at the top of __getattr__, but the pre-existing __version__ branch still contains its own redundant 'import warnings' statement a few lines below that was not removed when the shared import was hoisted.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "src/click/utils.py",
+          "line": 366,
+          "description": "utils.py's docstring for _get_text_stream still cross-references ':func:`get_binary_stream`' (the old public name), which is now deprecated/private (_get_binary_stream). This is stale documentation drift introduced by this same diff.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "docs/utils.md",
+          "line": 346,
+          "description": "docs/utils.md's 'Standard Streams' section (documenting get_binary_stream/get_text_stream) was deleted entirely rather than updated to note the deprecation. Other deprecations in this PR (e.g. LazyFile.close_intelligently reference in handling-files.md) were updated in-place with softer wording, but here the whole section disappears, leaving no documentation at all for get_binary_stream/get_text_stream even though they remain usable (with a warning) until 9.0. This is inconsistent with the CHANGES.md entry which still advertises these as deprecated-but-available functions.",
+          "severity": "medium",
+          "is_question": false
+        }
+      ],
+      "error": null,
+      "duration_s": 471.96
+    },
+    {
+      "repo_url": "https://github.com/python-attrs/attrs",
+      "pr_number": 1541,
+      "succeeded": true,
+      "findings": [
+        {
+          "path": "src/attr/_make.py",
+          "line": 2843,
+          "description": "Could the new `converter()` decorator simply store `meth` directly (like `validator()` does with `and_`) instead of always eagerly wrapping it in a full `Converter(takes_self=True, takes_field=True)` object plus a lambda indirection layer? The simplest version of this change would mirror `validator()`'s pattern (`if self._converter is None: self._converter = meth else: pipe(...)`), relying on `_attrs_to_init_script`'s existing normalization (`if a.converter is not None and not isinstance(a.converter, Converter): converter = Converter(a.converter)`) to wrap plain callables at init-script-generation time. Instead, this code forces `takes_self=True, takes_field=True` unconditionally and introduces an extra lambda layer purely to reorder arguments, which is harder to trace end-to-end (two levels of indirection: lambda -> meth) and duplicates logic that already exists elsewhere in the module for wrapping converters.",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "src/attr/_make.py",
+          "line": 2843,
+          "description": "The `converter()` decorator always wraps the decorated function in `Converter(..., takes_self=True, takes_field=True)` unconditionally, even though `Converter` supports finer-grained `takes_self`/`takes_field` flags independently. Since decorator-based converters always need both `self` and `field` positionally per the implementation, could this always-both design have been the simplest option, or should it detect the decorated function's arity like `Factory`'s `default()` decorator does (which always passes `takes_self=True` too)? Given `default()` also hardcodes `takes_self=True`, this seems consistent with existing conventions, but there's no test proving that a decorated converter which only needs `self` (not `field`) still behaves correctly performance-wise or is not needlessly forced to accept an unused `field` argument.",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "src/attr/_make.py",
+          "line": 2843,
+          "description": "Is it intentional that _CountingAttr now has both a private data attribute `_converter` (the stored converter, renamed from `converter`) and a public method `converter` (the new decorator) with the same base name as `validator`/`_validator`? This mirrors the existing validator/_validator split, but readers scanning the class have to hold in mind that `.converter` is always the decorator, never the raw value, whereas before this PR `.converter` was the raw value. Was this rename purely to avoid a name clash with the new decorator method, or is there a clearer name (e.g. keeping `converter` as an attribute and naming the decorator differently, like `add_converter`) that would avoid this collision entirely?",
+          "severity": "medium",
+          "is_question": true
+        },
+        {
+          "path": "src/attr/_make.py",
+          "line": 2851,
+          "description": "The lambda `lambda value, _self, field: meth(_self, field, value)` reorders arguments between the user-facing decorated function meth(self, attribute, value) and the internal Converter.__call__ signature (value, instance, field). Is this indirection (a lambda purely to permute argument order) the simplest way to express 'call meth with self, field, value', or would a small named helper, or a comment explaining why the order differs from Converter's own call convention, make the intent clearer to future maintainers?",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "src/attr/_make.py",
+          "line": 2843,
+          "description": "The new converter() decorator's docstring says 'Decorator that appends *meth* to the list of converters' but there isn't really a list -- it composes at most two converters via pipe() (existing + new), and if none exists, meth becomes the entire converter. Is 'appends... to the list' the right way to describe this, or does it overstate/misdescribe the actual pipe-of-two-converters behavior compared to validator's docstring wording?",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "src/attr/_make.py",
+          "line": 109,
+          "description": "tests/strategies.py (used by hypothesis-based tests in test_make.py, e.g. simple_attrs_with_metadata) still reads c_attr.converter to fetch the stored converter value. After renaming the stored attribute to _converter and adding a new public method named converter (the decorator), c_attr.converter now returns a bound method object instead of the original converter value/None, so any code path constructing attr.ib(converter=c_attr.converter) will pass a bound method as the converter, silently breaking that strategy/generation logic. This caller was not updated to match the rename in src/attr/_make.py.",
+          "severity": "high",
+          "is_question": false
+        },
+        {
+          "path": "tests/test_make.py",
+          "line": 154,
+          "description": "test_converter_decorator's wrap parametrize uses attr.converters.pipe, but pipe() (src/attr/_make.py:3369) requires at least one converter argument and behaves differently from list/plain wrapping. More importantly, since `wrap` is applied to a single converter `v` (unary), `attr.converters.pipe(v)` just wraps v in a pipe of one, which is fine, but the test never actually verifies that both v and v2 are applied/composed correctly (it only checks isinstance/takes_self/takes_field flags), so a regression where the original converter set via `wrap(v)` is silently dropped when composed with the decorator-based converter would not be caught by this test.",
+          "severity": "medium",
+          "is_question": true
+        },
+        {
+          "path": "tests/test_make.py",
+          "line": 1760,
+          "description": "The docstring for test_converter_decorated says 'Same as Converter with both takes_field and takes_self' but doesn't explain what the test is actually demonstrating from the user's perspective (that @x.converter can be used as a decorator on attr.field to build a converter that receives self, field, and value). The one-line docstring reads like an internal implementation note rather than a description of observable behavior.",
+          "severity": "low",
+          "is_question": true
+        }
+      ],
+      "error": null,
+      "duration_s": 291.47
+    },
+    {
+      "repo_url": "https://github.com/python-trio/trio",
+      "pr_number": 3473,
+      "succeeded": true,
+      "findings": [
+        {
+          "path": "src/trio/_core/_thread_cache.py",
+          "line": 158,
+          "description": "On Python 3.14+ the worker thread is now started with a brand-new, empty contextvars.Context() instead of a copy of the spawning thread's context (which is the default Thread() behavior without the context= kwarg on <3.14, and was the implicit behavior previously). This WorkerThread is reused across many calls to start_thread_soon over its lifetime (it's cached and reassigned new jobs via _worker_lock), and _work()/_handle_job() never resets or re-copies the context between jobs. Any contextvars set inside a job's fn (e.g. via context.run in _threads.py's worker_fn, which runs sync_fn inside a *separate* copied context passed by the caller) are mostly isolated since to_thread.run_sync already does its own context.run with its own copied context - but for direct callers of trio._core.start_thread_soon (e.g. the WaitForObject helper in _run.py, or third-party users of the low-level API) that don't wrap fn in their own context.run, any contextvars.ContextVar.set() calls inside fn will now leak into the *thread's own persistent Context* and remain visible to all subsequent unrelated jobs assigned to the same cached worker thread for its entire lifetime, whereas previously (a copy of spawner context) each new thread at least started from a fresh copy each construction time (though the leak-forward-to-next-job-on-same-thread problem already existed pre-patch too for the thread's lifetime). More importantly, verify: does replacing 'inherit copy of caller context' with 'fresh empty Context()' change any observable behavior relied upon elsewhere - e.g. does any contextvar need to be visible inside the worker thread by default (before the job explicitly sets things up)? sniffio's current_async_library_cvar and trio's internal cvars are explicitly set inside worker_fn via PARENT_TASK_DATA (thread-local, unaffected) and current_async_library_cvar.set(None) is done via context.run on the *job's own* copied context (in _threads.py), not the WorkerThread's Thread-level context, so to_thread.run_sync should be unaffected. However, the low-level start_thread_soon() callers who rely on ambient contextvars being inherited from the caller (undocumented but previously true) will silently get an empty context on 3.14+, changing behavior in a way not covered by any test in this diff.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "src/trio/_core/_thread_cache.py",
+          "line": 691,
+          "description": "The regression test `test_worker_thread_context_not_leaked` (in test_threads.py, not in this diff but exercising the changed code) only checks that a Context-bound object is collected. It uses `gc.collect()` rather than `gc_collect_harder()` which is the project's established helper for these exact GC/weakref edge cases (used elsewhere for asyncgen/thread-cache-related tests). On free-threaded (3.14t) builds especially, a single `gc.collect()` pass may not be sufficient to guarantee cyclic garbage is collected deterministically, making this regression test potentially flaky and a weak guard against the exact leak this PR fixes.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "newsfragments/3472.bugfix.rst",
+          "line": 1,
+          "description": "The newsfragment references issue #3472 and describes the fix, but neither the newsfragment nor the code changes mention or link to the CPython behavior change (Thread(context=...) parameter added in 3.14) that necessitates the version gate, making it hard for future readers to understand why the fix is version-gated at 3.14 specifically.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "newsfragments/3472.bugfix.rst",
+          "line": 1,
+          "description": "Stray extra backtick in the newsfragment text: '``run_sync``` has four backticks total (one extra) instead of properly closing the double-backtick RST literal.",
+          "severity": "low",
+          "is_question": false
+        }
+      ],
+      "error": null,
+      "duration_s": 401.48
+    },
+    {
+      "repo_url": "https://github.com/urllib3/urllib3",
+      "pr_number": 3797,
+      "succeeded": true,
+      "findings": [
+        {
+          "path": "src/urllib3/response.py",
+          "line": 1241,
+          "description": "The early return is added as a bare `if amt == 0: return`, before any connection cleanup happens. Previously, even with the infinite-loop bug, the generator body would eventually execute the while loop condition which touches `self._fp`/`self._decoded_buffer`. Now, when amt == 0, the generator returns immediately without ever entering the while loop, meaning the underlying connection is never read, drained, or released. Since this generator is often used together with connection-pool auto-release logic (release_conn is triggered when the response is fully read/closed), an early return with amt=0 can leave the connection un-released/unreturned to the pool if the caller relies on stream() exhausting the body to trigger cleanup. This isn't strictly memory disclosure but can cause connection/resource leaks that, under sustained use with amt=0, could be leveraged as a resource-exhaustion (DoS) vector by a component that repeatedly calls stream(amt=0) expecting the connection to be reclaimed.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "src/urllib3/response.py",
+          "line": 1241,
+          "description": "The new guard `if amt == 0: return` has no comment explaining why amt=0 must short-circuit before the loop, even though the underlying bug (empty read that never closes fp, causing infinite spin) is subtle and non-obvious from the code alone. Elsewhere in this same file (e.g. read() and read_chunked()), similar edge-case branches around amt are documented with a brief comment.",
+          "severity": "low",
+          "is_question": true
+        }
+      ],
+      "error": null,
+      "duration_s": 280.76
+    },
+    {
+      "repo_url": "https://github.com/urllib3/urllib3",
+      "pr_number": 4960,
+      "succeeded": true,
+      "findings": [
+        {
+          "path": "src/urllib3/response.py",
+          "line": 1118,
+          "description": "The condition guarding the fix is `decode_content and len(self._decoded_buffer) > 0`. Since `_decoded_buffer` can only be non-empty as a result of a previous decode_content=True call, is the `decode_content` check here needed in addition to the buffer-length check, or is it redundant/defensive? Why is decode_content re-checked here?",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "test/test_response.py",
+          "line": 899,
+          "description": "Neither new test covers the read1() code path, which has a structurally similar 'unconsumed_tail'/buffer-join branch (lines ~1188-1205 in response.py) that could suffer from an analogous partial-read-then-full-read bug. The PR only adds coverage for `read(amt=None)` after a partial `read(amt)`, leaving the equivalent scenario for `read1()` (partial read1 followed by full read1(amt=None)) unexercised despite read1 sharing much of the same buffered-decoded-data logic.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "test/test_response.py",
+          "line": 897,
+          "description": "The two new test names (`test_full_read_after_partial_read_with_buffered_decoded_data` and `test_full_read_after_partial_read_without_buffered_decoded_data`) are long but nearly identical, differing only by 'with'/'without'. Could a single parametrized test (parametrizing whether the buffer is pre-populated) better express that these are two branches of the same behavior, making the shared setup and the actual difference under test clearer at a glance?",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "test/test_response.py",
+          "line": 927,
+          "description": "In `test_full_read_after_partial_read_without_buffered_decoded_data`, the assertion `assert len(r._decoded_buffer) == 0` before the final `r.read()` call isn't obviously related to the PR's stated fix (buffered data being dropped) — it seems to assert a precondition of the test rather than the behavior being verified. Is this assertion meant to document that this is the 'no buffered data' counterpart case, or is it verifying something else about internal state that a reader might not immediately connect to the test's name/purpose?",
+          "severity": "low",
+          "is_question": true
+        }
+      ],
+      "error": null,
+      "duration_s": 241.09
+    },
+    {
+      "repo_url": "https://github.com/urllib3/urllib3",
+      "pr_number": 4967,
+      "succeeded": true,
+      "findings": [
+        {
+          "path": "changelog/4967.bugfix.rst",
+          "line": 1,
+          "description": "The changelog entry (changelog/4967.bugfix.rst) only mentions HTTPResponse.read(), but the fix is also applied to the emscripten contrib response wrapper (src/urllib3/contrib/emscripten/response.py) and touches read1()/read_chunked() in the core response as well. The changelog text undersells the scope of the change, which could mislead readers into thinking only the plain read() path was affected.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "src/urllib3/contrib/emscripten/response.py",
+          "line": 44,
+          "description": "The emscripten-side fix mirrors src/urllib3/response.py's `_uncached_read_occurred` logic, which is covered in test/test_response.py by `test_cache_content_ignored_during_and_after_partial_read` (parametrized over read/read1/read_chunked/stream). The equivalent emscripten test `test_cache_content_ignored_during_and_after_partial_read` in test/contrib/emscripten/test_emscripten.py only exercises the `read(amt, cache_content=True)` followed by `read(cache_content=True)` sequence. It does not cover the `stream()` or `read_chunked()` entry points of EmscriptenHttpResponseWrapper, nor a scenario where the initial partial read is done WITHOUT `cache_content=True` (i.e. a plain `read(32768)` with no cache flag) followed by a later `read(cache_content=True)` — which is the core scenario this PR's title (\"partial read\" without caching) is about. As written, the only emscripten test always passes `cache_content=True` on the partial read; the diff's `self._uncached_read_occurred = True` inside the `amt is not None` branch (line 164) fires unconditionally regardless of whether cache_content was requested on that partial read, and this un-conditioned case (partial read called without cache_content at all, i.e., a normal streaming read) followed by a later cached full read is never tested.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "src/urllib3/contrib/emscripten/response.py",
+          "line": 172,
+          "description": "The new `else` branch on the full-read path (`else: self._uncached_read_occurred = True`) is only reached when `cache_content` is False on a full read. There is no test asserting `_uncached_read_occurred` becomes True after a full read done with `cache_content=False`, then confirming a subsequent `read(cache_content=True)` call (with no more data left) still refuses to populate `_body`. The existing emscripten test only performs two reads, both passed `cache_content=True`; it never triggers this specific new `else` branch at all.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "src/urllib3/contrib/emscripten/response.py",
+          "line": 34,
+          "description": "Is the added `_uncached_read_occurred` boolean flag (duplicated identically in both src/urllib3/response.py and this emscripten wrapper) the simplest fix, or could the existing `_body is not None` / length_remaining state be reused to detect a prior partial read without introducing a new piece of mutable state that must be kept in sync across two files and multiple read methods (read, read1, read_chunked, stream)? Since only one narrow code path in this file (`read`) sets/consults the flag, but the analogous file response.py sets it in four separate spots, it's worth confirming the tests actually pin down that all call paths consistently update the flag on this class, since only `read()` exists in the emscripten wrapper (stream/read_chunked delegate to read), reducing risk here, but this should be verified by a comment/test rather than assumed by symmetry with the other file.",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "src/urllib3/contrib/emscripten/response.py",
+          "line": 161,
+          "description": "In the `amt is not None` branch, `cache_content` is forced to `False` two lines above, and then `self._uncached_read_occurred = True` is set unconditionally right after the read. In the sibling `else` branch, the same flag is set conditionally (`if cache_content and not self._uncached_read_occurred: ... else: self._uncached_read_occurred = True`). The underlying rule is really just 'mark uncached whenever this read isn't being cached', but it's expressed two different ways in the two branches, which makes the reader work to confirm they're equivalent. The sibling fix in src/urllib3/response.py (HTTPResponse.read) instead sets the flag once, right after computing `data`, with a single `if not cache_content: self._uncached_read_occurred = True` that covers both the amt and no-amt cases.",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "src/urllib3/contrib/emscripten/response.py",
+          "line": 39,
+          "description": "The new `_uncached_read_occurred` field is initialized in `__init__` with no docstring/comment explaining its purpose, unlike other stateful flags in this class (e.g. `length_is_certain`) which are self-explanatory from naming/usage. A reader encountering this flag for the first time in this file (without having seen the analogous fix in response.py) has to trace through `read()` to understand it tracks whether any non-cached read has occurred and thus disables future caching.",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "src/urllib3/contrib/emscripten/response.py",
+          "line": 161,
+          "description": "The two implementations of the '_uncached_read_occurred' fix (src/urllib3/response.py's HTTPResponse.read and src/urllib3/contrib/emscripten/response.py's EmscriptenHttpResponseWrapper.read) express the same rule ('mark uncached whenever this read isn't cached') with different code structures: response.py uses a single `if not cache_content: self._uncached_read_occurred = True` right after computing data, while the emscripten version sets the flag unconditionally in the amt-branch and conditionally in an added else-branch on the full-read path. This drift between the two independently-maintained copies of the same fix increases the risk that future edits to one will not be mirrored in the other.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "src/urllib3/response.py",
+          "line": 1424,
+          "description": "In read_chunked(), `_uncached_read_occurred = True` is set on every loop iteration after `_update_chunk_length()`, including the final iteration where `self.chunk_left == 0` signals end of the chunked body (the loop then `break`s immediately after). Because chunked reads have no cache_content parameter and .data is populated via `preload_content` calling `self.read(...)` (not `read_chunked`) or via `.data` calling `self.read(cache_content=True)`, this means after a chunked body is read via read_chunked() (e.g. through `.stream()`), a subsequent `.data` access can never repopulate `_body` from a fresh `read(cache_content=True)` call, even though at this point the entire body was in fact fully consumed by read_chunked and nothing is technically 'partial' anymore (there is simply no more data left to read, so cache_content is moot). This matches the PR's intent to never trust a mixed read pattern, but functionally means `.data` after `stream()`-based iteration will now return `None`/empty rather than a cached whole body, which may be a behavior change worth flagging depending on downstream expectations (e.g., users who fully iterate `response.stream()` and then check `.data`).",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "src/urllib3/response.py",
+          "line": 1102,
+          "description": "src/urllib3/response.py's read1() and read_chunked() unconditionally set _uncached_read_occurred=True on every call/iteration, including calls that read the entire remaining body in one shot (no partial read actually occurred). The emscripten response.py has no read1()/read_chunked() overrides (they inherit/delegate through read()), so the same over-aggressive invalidation semantics present in response.py are not mirrored there, but there is no test in either file confirming whether 'always poison on read1/read_chunked' is the intended cross-cutting contract or an unintended side-effect of the implementation strategy chosen for response.py only.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "test/contrib/emscripten/test_emscripten.py",
+          "line": 1176,
+          "description": "test_cache_content_ignored_during_and_after_partial_read only exercises the case where the amt-based partial read happens BEFORE the full read(cache_content=True) call, i.e. it tests that cache_content is ignored when an uncached partial read has already occurred (the _uncached_read_occurred flag). It does not add a test for the reverse/adjacent bug scenario this PR's fix targets more directly: calling read(amt=None, cache_content=True) directly without any prior partial read should still cache correctly (a regression guard that caching still works in the normal case) - this is only implicitly covered by test_index/test_pool_requests using .data, not by an explicit cache_content=True call on a fresh response. There's no direct test asserting response._body is populated correctly when cache_content=True is used from the very first call with amt=None, to guard against overcorrecting the fix (e.g. accidentally always skipping caching).",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "test/test_response.py",
+          "line": 45,
+          "description": "The `readline` signature change (`def readline(self, amt: int = -1) -> bytes`) sets `till_crlf=amt < 0`, meaning any caller that explicitly passes `amt=-1` (the default sentinel for 'no limit') will get `till_crlf=True` behavior, silently changing semantics from a plain bounded read to a CRLF-based read whenever a caller uses -1. This works for existing use because internal callers use either no argument (default -1) or a positive amt, but the new signature does not handle amt=0 consistently with amt<0 vs a real explicit non-negative small amt of 0, e.g. calling readline(0) will invoke `pop_current_chunk(0, till_crlf=False)`, which returns the substring `cur_chunk[:0]` i.e. `b''`, silently consuming nothing — this seems intended, but is untested and could hide edge case bugs if any code calls readline(0).",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "test/test_response.py",
+          "line": 2045,
+          "description": "The diff changes `MockChunkedEncodingResponse.readline` to accept an `amt` parameter and pass it through to `pop_current_chunk(amt, till_crlf=amt < 0)`. This mock method is shared infrastructure used by many other existing tests (test_mock_transfer_encoding_chunked, test_incomplete_chunk, test_invalid_chunk_length, test_chunked_response_without_crlf_on_end, etc.) that rely on readline() being called with no arguments (till_crlf=True behavior for chunk-length parsing). No new test explicitly exercises `readline(amt)` with a non-default amt value (amt >= 0) to confirm the new branch (`till_crlf=False`, sliced by amt) behaves correctly; the new test only calls `read`/`read1`/`read_chunked` on chunked responses, not `readline` directly with an explicit amt, leaving this new code path in test infrastructure unexercised by any assertion on its behavior.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "test/test_response.py",
+          "line": 220,
+          "description": "The new test `test_cache_content_with_explicit_read_call` largely duplicates the existing `test_cache_content_preload_false` (both assert `_body`/`.data` == b'foo' after a full read with cache_content), except it parametrizes over `read_args` and passes `cache_content=True` explicitly. Is this addition meant to close a specific gap (e.g. confirming `read(None, cache_content=True)` and `read(-1, cache_content=True)` behave the same as the no-arg call), or could it be folded into the existing test via added parametrization instead of a new near-duplicate test method?",
+          "severity": "low",
+          "is_question": true
+        }
+      ],
+      "error": null,
+      "duration_s": 432.04
+    },
+    {
+      "repo_url": "https://github.com/urllib3/urllib3",
+      "pr_number": 5020,
+      "succeeded": true,
+      "findings": [
+        {
+          "path": "src/urllib3/connection.py",
+          "line": 106,
+          "description": "http.client.HTTPMessage (subclass of email.message.Message) __delitem__ deletes ALL headers matching a given name, not just one occurrence. In _normalize_header_values's resync loop, 'for name, _ in header_items: del message[name]' iterates over every (name, value) pair including duplicates (e.g. two Set-Cookie entries), so del message['Set-Cookie'] is invoked twice. The first call removes both Set-Cookie entries; the second call operates on a name that's already absent. This relies on Message.__delitem__ being a silent no-op when the header is missing (which it is in current CPython), rather than on an intentional, obviously-correct algorithm. The redundant deletes make the intended semantics unclear and fragile to relies on implementation detail of stdlib email.message.Message.",
+          "severity": "high",
+          "is_question": false
+        },
+        {
+          "path": "src/urllib3/connection.py",
+          "line": 82,
+          "description": "The PR explicitly calls out avoiding quadratic/catastrophic backtracking as a design goal for _OBSOLETE_FOLD_RE, and the docstring/comment claims a 'linear-time pattern for long field values.' However there is no test that exercises this performance property (e.g. a large header value with many whitespace runs or repeated near-miss patterns, timed or bounded to catch a regression back to exponential/quadratic behavior). If a future edit reintroduces backtracking-prone regex, no test would catch it.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "src/urllib3/connection.py",
+          "line": 91,
+          "description": "No test covers the case where a header value contains an embedded bare CRLF that is NOT a valid obs-fold (e.g., malformed lines lacking following whitespace, or CR/LF not part of a fold) alongside legitimate folds in other headers, verifying such values are left unchanged (or at least that the function does not incorrectly strip/alter non-fold CRLF occurrences). Since assert_header_parsing runs before normalization and may already flag defects, the interaction between defect-flagged bad headers and the new normalization is untested.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "src/urllib3/connection.py",
+          "line": 91,
+          "description": "The socket-level test (test_obsolete_line_folding_is_unfolded) and the unit test (test_normalize_header_values_preserves_message) both cover normal folding cases, but neither test exercises the getresponse() integration path with assert_header_parsing raising/logging a HeaderParsingError alongside a folded header — i.e., whether _normalize_header_values still runs and correctly synchronizes the message when the header-parsing warning path is taken. This is a new code path (header_items = _normalize_header_values(...) called unconditionally after the try/except in getresponse) whose interaction with the defect-logging branch is unexercised.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "src/urllib3/connection.py",
+          "line": 80,
+          "description": "The regex is described in a comment as avoiding quadratic backtracking, but the mechanism (negative lookbehind `(?<![ \\t])` anchoring the start of the optional OWS group) isn't obvious from reading the pattern alone. A reader has to reconstruct why a naive `[ \\t]*\\r\\n[ \\t]+` would backtrack quadratically and why this specific construction avoids it.",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "test/test_connection.py",
+          "line": 220,
+          "description": "The test asserts `_normalize_header_value(\"one\\r\\n \\r\\n\\tthree\") == \"one  three\"` (double space). This encodes the exact quirky output of the current regex implementation (each obs-fold match replaced independently, leaving the leading space of the second fold as leftover) rather than what RFC 9112 unfolding actually calls for (a single SP per fold, so \"one two three\"-style single spacing). The PR's stated intent is to replace each `OWS CRLF RWS` sequence with a single space; when two folds are directly adjacent, the correct/intended output should still collapse to a single separating space, not two. This test locks in behavior that arguably contradicts the PR's stated normalization rule for adjacent folds, instead of catching the bug.",
+          "severity": "medium",
+          "is_question": true
+        },
+        {
+          "path": "test/test_connection.py",
+          "line": 226,
+          "description": "`test_normalize_header_values_preserves_message` builds header_items from `message.items()` and mutates the list returned before comparing to `message.items()` again after `_normalize_header_values` mutates `message` in place. Since `email.message.Message.items()` returns a new list each call (not a live view), this works correctly, but the test relies on `_normalize_header_values` deleting and re-inserting all headers by name via `del message[name]` — for messages with duplicate names (e.g., 'Set-Cookie' appearing twice), `del message[name]` removes ALL entries with that name on the first occurrence, then re-adding happens per header_items entry. The test's expected order ('X-First','Set-Cookie','X-Second','Set-Cookie') is preserved only because the implementation deletes then re-inserts in header_items order for every entry, including re-deleting an already-deleted duplicate key harmlessly. This is subtle production behavior being exercised by the test without any assertion of intermediate state, so if the dedup/delete logic is ever slightly reordered, the test would still pass by coincidence. This isn't a bug in the test today, but the test does not actually verify the critical invariant that duplicate 'Set-Cookie' values keep correct pairing when one is normalized and one is not, beyond checking final order/values match — which it does. No actionable defect found here beyond a documentation gap.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "test/test_connection.py",
+          "line": 216,
+          "description": "The parametrized test_normalize_header_value covers common cases but omits several edge cases the implementation's regex explicitly targets: (1) a value with a fold at the very start (leading '\\r\\n ') or end (trailing fold with nothing after, e.g. 'value\\r\\n '), (2) a value containing '\\r\\n' that is NOT followed by SP/HTAB (i.e. a bare CRLF not part of an obs-fold, per the fast-path check on line 86 of connection.py which only checks for '\\r\\n' presence before running the regex) to verify such non-fold CRLF sequences are left untouched, and (3) consecutive/adjacent folds directly back-to-back (e.g. 'a\\r\\n \\r\\n b') which the PR description explicitly claims focused unit coverage verifies but is not actually exercised here (test case 'one\\r\\n \\r\\n\\tthree' has content between folds via a lone space, not truly adjacent folds).",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "test/test_connection.py",
+          "line": 226,
+          "description": "test_normalize_header_values_preserves_message does not verify the no-op path (headers_changed=False branch) where no header contains an obs-fold. In that branch the function returns message.items() without deleting/re-adding headers, and the diff's own logic has two code paths; only the 'changed' path is tested here.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "test/test_connection.py",
+          "line": 213,
+          "description": "The parametrized test cases for `_normalize_header_value` use fairly dense, cryptic literal strings (e.g. \"before \\t\\r\\n\\t  after\", \"one\\r\\n \\r\\n\\tthree\") without any comment explaining what whitespace pattern each case is meant to exercise (e.g. 'fold with trailing tab before CRLF then leading tab+2 spaces after'). Since the PR description mentions covering 'every SP/HTAB combination around CRLF', would it help readability to add short inline comments or more descriptive parametrize ids so a reader can tell at a glance which fold variant each case targets?",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "test/test_connection.py",
+          "line": 231,
+          "description": "The test name `test_normalize_header_values_preserves_message` covers several distinct guarantees at once (value normalization, item ordering, duplicate Set-Cookie handling, payload/policy/defects preservation). Is bundling all of these into a single test intentional, or would splitting them into smaller, named tests (e.g. one for duplicate-cookie preservation, one for payload/policy/defects identity) make failures easier to diagnose and better communicate which guarantee broke?",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "test/test_connection.py",
+          "line": 224,
+          "description": "The test asserts `message.defects is defects` and `message.policy is policy`, but nothing in `_normalize_header_values` (per the source) ever touches `message.defects` or `message.policy`, and the del/set loop only mutates the header list. Is this defects/policy identity check meaningful regression coverage here, or is it testing an invariant that could never break given the implementation's approach (i.e., verifying something unrelated to what the function actually does), which might mislead a future reader into thinking policy/defects handling is part of this function's contract?",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "test/with_dummyserver/test_socketlevel.py",
+          "line": 92,
+          "description": "The new socket-level test does not cover a header name containing a colon-adjacent obs-fold that spans across the 'Connection' or other hop-by-hop-relevant headers, nor does it exercise the case where obs-fold occurs on a header whose defects would normally trigger assert_header_parsing/HeaderParsingError. Since _normalize_header_values runs in getresponse() right after assert_header_parsing(httplib_response.msg), there's no test (unit or socket-level) verifying that normalization doesn't mask or interact with a legitimate defect (e.g. a malformed obs-fold at the start of headers, which produces a MisplacedEnvelopeHeaderDefect) or that HeaderParsingError/log.warning is still raised as expected when folding is combined with other header defects.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "test/with_dummyserver/test_socketlevel.py",
+          "line": 92,
+          "description": "The PR description explicitly claims the normalization 'uses a common-case fast path and a linear-time pattern for long field values,' but neither this socket test nor the referenced unit tests (test_normalize_header_value / test_normalize_header_values_preserves_message in test/test_connection.py) include a case with a long header value (e.g. many KB) to exercise/guard the linear-time regex path against catastrophic backtracking regressions. This new behavior claim in the diff's own description has no corresponding test anywhere in the diff.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "test/with_dummyserver/test_socketlevel.py",
+          "line": 92,
+          "description": "The socket test only checks r.headers and r._original_response.msg for the folded headers; it doesn't assert that r._original_response.msg.defects is empty/unchanged (i.e., that normalization doesn't introduce new defects) at the socket/integration level, even though the PR claims 'preservation of the original message's ... defects.' This is only checked in the separate unit test test_normalize_header_values_preserves_message, not end-to-end through the real http.client parsing path used by getresponse().",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "test/with_dummyserver/test_socketlevel.py",
+          "line": 92,
+          "description": "The test name is `test_obsolete_line_folding_is_unfolded`, but the body actually exercises multiple distinct scenarios in one test: the original folded Set-Cookie regression case, duplicate cookies, four SP/HTAB fold combinations, a multi-fold case, and an unrelated 'ordinary' header used as a negative control. None of this is broken out into separate test functions or parametrized cases, so a failure only tells you 'something about folding broke' rather than which specific fold pattern regressed.",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "test/with_dummyserver/test_socketlevel.py",
+          "line": 111,
+          "description": "The test asserts on the folded `Set-Cookie` header producing the value `\"___utmvbtouVBFmB=gZg XbNOjalT: Lte; path=/; Max-Age=900\"`, which embeds what looks like a header-name-like token (`XbNOjalT:`) inside a cookie value. It's not obvious at a glance whether this is intentionally modeling the original #1362 bug report's exact malformed input (a folded continuation line that itself looks like `name: value`) or is an artifact of copy-pasting real captured traffic. Because the assertion is verbatim and unexplained, a reader can't easily tell it's testing 'a folded continuation that resembles another header line, but should still just become part of the value' versus being a typo.",
+          "severity": "low",
+          "is_question": true
+        }
+      ],
+      "error": null,
+      "duration_s": 935.32
+    },
+    {
+      "repo_url": "https://github.com/urllib3/urllib3",
+      "pr_number": 5093,
+      "succeeded": true,
+      "findings": [
+        {
+          "path": "src/urllib3/connection.py",
+          "line": 843,
+          "description": "When proxy_is_forwarding is True and proxy_config is not None, connect() now calls `self._connect_tls_proxy(self.host, sock)` and sets `is_verified = self.proxy_is_verified is True`, then unconditionally sets `self.sock = wrapped_socket` afterward, skipping the entire target-hostname verification (SNI, hostname matching against self.host) that _ssl_wrap_socket_and_match_hostname would otherwise perform against `server_hostname_rm_dot`/self.assert_hostname/self.assert_fingerprint for the target. This matches the pre-existing behavior in the base version (forwarding proxy branch also skipped target-specific wrap in favor of a single wrap using proxy_config.ssl_context), so it is not a new regression — this was already the case before the diff (base code at lines 841-863 also only performed one wrap call using ssl_context selected by the conditional, without target-specific parameters when proxy is forwarding). Not a new defect.",
+          "severity": "high",
+          "is_question": false
+        },
+        {
+          "path": "src/urllib3/connection.py",
+          "line": 843,
+          "description": "In the new forwarding-proxy branch, `is_verified` is set from `self.proxy_is_verified is True` after calling `_connect_tls_proxy()`. However, `_connect_tls_proxy()`'s fallback path (when `proxy_config.ssl_context is None`) sets `ssl_context = self.ssl_context if self.proxy_is_forwarding else None`. Since this is the forwarding branch, `self.proxy_is_forwarding` is True, so `ssl_context` becomes `self.ssl_context` (the target's SSL context) exactly as before the fix, when no proxy-specific ssl_context was configured. This preserves the pre-existing behavior only when proxy_config.ssl_context is unset — but the correctness of `cert_reqs=self.cert_reqs` in that fallback path being derived from the *target* connection's cert_reqs (not necessarily a proxy-appropriate policy) means the same target-context leak this PR aims to fix persists whenever the deprecated no-context forwarding path is used. This is intentional per the 'backwards compatibility' comment, but should be double-checked that it doesn't silently reintroduce the described vulnerability for forwarding proxies lacking their own ssl_context, since verification is still governed by target's cert_reqs/ssl_context rather than an explicit proxy policy.",
+          "severity": "medium",
+          "is_question": true
+        },
+        {
+          "path": "src/urllib3/connection.py",
+          "line": 927,
+          "description": "In `_connect_tls_proxy`, when `proxy_ssl_context is not None`, `cert_reqs` is derived from `proxy_ssl_context.verify_mode` and then passed into `_ssl_wrap_socket_and_match_hostname`, which itself sets `context.verify_mode = resolve_cert_reqs(cert_reqs)` on the *same* `ssl_context` object (since `ssl_context=proxy_ssl_context` is passed through). This mutates the caller-supplied `proxy_ssl_context.verify_mode` in place (already true before this diff too), but now this shared context is reused across every proxy connection attempt on this pool member. If `proxy_ssl_context` is shared across multiple connections/threads (a common pattern for reusing one SSLContext), concurrent connect() calls could race on `verify_mode` and other context settings such as `check_hostname`, potentially causing verification to briefly use a different policy than intended.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "src/urllib3/connection.py",
+          "line": 878,
+          "description": "The rename from sock_and_verified (a single _WrappedAndVerifiedSocket namedtuple) to two separate variables wrapped_socket/is_verified is a mechanical refactor with no test asserting the two branches of the new if/else populate both variables correctly in all code paths — in particular, the branch `wrapped_socket = self._connect_tls_proxy(...); is_verified = self.proxy_is_verified is True` computes is_verified from self.proxy_is_verified rather than from the _connect_tls_proxy return value directly, a subtly different code path than the else branch's tuple-unpacking. No test independently confirms that HTTP/2 ALPN detection (line 878, `wrapped_socket.selected_alpn_protocol()`) still receives the correct socket in the forwarding-proxy branch versus a stale one, since forwarding-proxy + HTTP/2-probe interaction is not covered by any existing or new test.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "src/urllib3/poolmanager.py",
+          "line": 585,
+          "description": "The PR's core intent is that when proxy_config is given an explicit proxy_ssl_context, the proxy connection's cert policy (verify_mode etc.) is no longer silently overridden by the target's ssl_context/ca_certs. The diff only reorders where self.proxy_ssl_context is assigned in PoolManager/ProxyManager; the actual behavior change lives in connection.py's _connect_tls_proxy (already present pre-diff per base comparison of test file, no new test added). There is no test in test/with_dummyserver/test_proxy_poolmanager.py or test_proxymanager.py that exercises the specific regression scenario this PR fixes: a proxy_config with a non-None proxy_ssl_context AND a target connection_pool_kw containing conflicting ca_certs/cert_reqs/ssl_context, asserting that the proxy handshake uses the proxy_ssl_context's verify_mode/CAs rather than the target's. The existing test_https_proxy_with_proxy_ssl_context passes both proxy_ssl_context and ca_certs=DEFAULT_CA that happen to agree, so it cannot detect the target policy leaking into the proxy connection.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "src/urllib3/poolmanager.py",
+          "line": 585,
+          "description": "poolmanager.py now sets self.proxy_ssl_context before the deprecated-fallback block and only conditionally mutates it, while connection.py's _connect_tls_proxy reads proxy_config.ssl_context (the local proxy_ssl_context passed to ProxyConfig, not self.proxy_ssl_context) for its primary branch and falls back to self.ssl_context only when proxy_config.ssl_context is None. The two files therefore encode the same 'fallback to connection-level ssl_context' concept in two different places/variables (self.proxy_ssl_context in poolmanager.py vs. self.ssl_context/self.proxy_is_forwarding branching in connection.py's _connect_tls_proxy), with no shared documentation tying them together. A reader auditing the bugfix has to jump between both files to confirm the fallback semantics are consistent.",
+          "severity": "low",
+          "is_question": false
+        },
+        {
+          "path": "test/with_dummyserver/test_proxy_poolmanager.py",
+          "line": 1201,
+          "description": "test_https_proxy_forwarding_ignores_target_tls_policy asserts proxy_ctx.cert_store_stats() is unchanged after establishing target connections with ca_certs=DEFAULT_CA (a different CA than proxy.ca_certs). This is a reasonable regression guard, but the assertion only compares cert_store_stats() counts, not actual content; a subtle bug that swapped in an equally-sized but different CA store could pass unnoticed. This weakens the strength of the regression guard for the exact vulnerability class this PR addresses (target TLS policy leaking into the proxy connection).",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "test/with_dummyserver/test_proxy_poolmanager.py",
+          "line": 1191,
+          "description": "test_https_proxy_forwarding_ignores_target_tls_policy iterates over two target URLs (server.base_url and 'https://example.com/') to reuse the same proxy pool for two connections, but only verifies conn.sock.context is proxy_ctx and that verify_mode/cert_store_stats are unchanged afterward — it never confirms that the connections were established with the intended proxy identity (e.g. did NOT match/verify against 'example.com' by accident) nor asserts that request-level operations succeed. Given the PR intent is about the target's cert_reqs=CERT_NONE not leaking to override the proxy's CERT_REQUIRED, a more direct check would be that if the proxy_ctx's CERT_REQUIRED were violated (e.g. by an untrusted proxy cert) the connection would fail — but no negative case is included alongside this positive one, so the fix's actual verification behavior for the proxy (that it truly enforces CERT_REQUIRED using proxy.ca_certs regardless of target claims) is not exercised by a failing case.",
+          "severity": "medium",
+          "is_question": false
+        },
+        {
+          "path": "test/with_dummyserver/test_proxy_poolmanager.py",
+          "line": 118,
+          "description": "The new test mutates `https.connection_pool_kw[\"_proxy_config\"] = None` directly after construction to simulate a pool with no proxy_config. This reaches into an internal/private key (`_proxy_config`) rather than using a public constructor argument or fixture. Is there a supported way to construct a ProxyManager/pool without a proxy_config, or is poking at the private `connection_pool_kw` dict the only option? If it's the only option, a short comment explaining why this private-key hack is necessary (and that it's testing the fallback branch in HTTPSConnection) would make the intent clearer to future readers.",
+          "severity": "low",
+          "is_question": true
+        },
+        {
+          "path": "changelog/5093.bugfix.rst",
+          "line": 804,
+          "description": "The docstring change for _connect_tls_proxy in connection.py says it now establishes a TLS connection 'using proxy-specific policy', but the changelog (5093.bugfix.rst) only documents the forwarding-proxy fix; it does not mention that the tunneling call site's behavior for the no-proxy_ssl_context case has also subtly changed (ssl_context is now explicitly forced to None instead of implicitly being None as before, and cert_file/key_file are no longer passed at all in either branch, whereas previously cert_reqs/ca_certs were passed without also passing cert_file/key_file — actually cert_file/key_file were never passed to the proxy wrap even pre-diff, so no drift there). The changelog should clarify that tunneling-proxy behavior is unchanged, since the diff heavily refactors the shared helper used by both call sites and a reader of the changelog could reasonably wonder whether tunneling proxies are also affected.",
+          "severity": "medium",
+          "is_question": false
+        }
+      ],
+      "error": null,
+      "duration_s": 441.2
+    }
+  ]
+}

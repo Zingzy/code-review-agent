@@ -41,25 +41,32 @@ def make_service():
 
 @pytest.fixture
 def ws(tmp_path):
-    head = tmp_path / "head"; base = tmp_path / "base"
-    head.mkdir(); base.mkdir()
+    head = tmp_path / "head"
+    base = tmp_path / "base"
+    head.mkdir()
+    base.mkdir()
     (head / "a.py").write_text("x = 1\n")
     return Workspace(root=str(tmp_path), head_dir=str(head), base_dir=str(base))
 
 
 @pytest.mark.asyncio
 async def test_loop_executes_tools_then_finishes(monkeypatch, ws):
-    responses = iter([
-        tool_call_response("read_file", {"path": "a.py"}),
-        text_response("done investigating"),
-    ])
+    responses = iter(
+        [
+            tool_call_response("read_file", {"path": "a.py"}),
+            text_response("done investigating"),
+        ]
+    )
     fake = AsyncMock(side_effect=lambda **kw: next(responses))
     monkeypatch.setattr(llm_mod.litellm, "acompletion", fake)
     service = make_service()
 
     messages = [{"role": "user", "content": "review this"}]
     transcript = await service._investigate(
-        messages, "openai/test-model", ToolContext(workspace=ws, executor=LocalExecutor()), max_rounds=6
+        messages,
+        "openai/test-model",
+        ToolContext(workspace=ws, executor=LocalExecutor()),
+        max_rounds=6,
     )
 
     roles = [m["role"] for m in transcript]
@@ -93,9 +100,7 @@ async def test_analyze_code_with_workspace_runs_loop_then_structured(monkeypatch
     monkeypatch.setattr(llm_mod.litellm, "acompletion", fake)
     service = make_service()
 
-    result = await service.analyze_code(
-        "a.py", "x = 1", "comprehensive", workspace=ws
-    )
+    result = await service.analyze_code("a.py", "x = 1", "comprehensive", workspace=ws)
 
     assert result == []
     assert fake.await_count == 1  # investigation happened

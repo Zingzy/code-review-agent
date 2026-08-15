@@ -25,18 +25,14 @@ def embedding_response(n):
 class TestEmbedTexts:
     @pytest.mark.asyncio
     async def test_batches_of_64(self, monkeypatch):
-        fake = AsyncMock(
-            side_effect=lambda **kw: embedding_response(len(kw["input"]))
-        )
+        fake = AsyncMock(side_effect=lambda **kw: embedding_response(len(kw["input"])))
         monkeypatch.setattr(embeddings_mod.litellm, "aembedding", fake)
 
         vectors = await embed_texts(["t"] * 130, "openai/emb", 8)
 
         assert vectors is not None and len(vectors) == 130
         assert fake.await_count == 3
-        assert all(
-            len(call.kwargs["input"]) <= 64 for call in fake.await_args_list
-        )
+        assert all(len(call.kwargs["input"]) <= 64 for call in fake.await_args_list)
 
     @pytest.mark.asyncio
     async def test_failure_returns_none(self, monkeypatch):
@@ -125,7 +121,9 @@ class TestEnsureIndexed:
             "knowledge_notes",
         }
         # Deletes come before the bulk insert.
-        names = [name for name, *_ in session.mock_calls if name in ("execute", "add_all")]
+        names = [
+            name for name, *_ in session.mock_calls if name in ("execute", "add_all")
+        ]
         assert names.index("add_all") > max(
             i for i, n in enumerate(names) if n == "execute"
         ) - len(deleted)
@@ -208,9 +206,7 @@ class TestEnsureIndexed:
         store = KBStore(make_factory(session))
         config = KBConfig(embedding_model="openai/emb", embedding_dim=4)
 
-        result = await store.ensure_indexed(
-            repo.url, str(tmp_path), HEAD_SHA, config
-        )
+        result = await store.ensure_indexed(repo.url, str(tmp_path), HEAD_SHA, config)
 
         assert result is repo
         rows = session.add_all.call_args.args[0]

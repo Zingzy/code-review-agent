@@ -15,8 +15,10 @@ from app.services.workspace import Workspace
 
 @pytest.fixture
 def ws(tmp_path):
-    head = tmp_path / "head"; base = tmp_path / "base"
-    head.mkdir(); base.mkdir()
+    head = tmp_path / "head"
+    base = tmp_path / "base"
+    head.mkdir()
+    base.mkdir()
     (head / "app.py").write_text("def handler():\n    return 42\n")
     (head / "util.py").write_text("VALUE = 'handler-target'\n")
     (base / "app.py").write_text("def handler():\n    return 41\n")

@@ -91,7 +91,9 @@ class SandboxExecutor:
     anywhere is a bug.
     """
 
-    def run(self, argv: list[str], cwd: str, timeout: int) -> ExecResult:  # pragma: no cover - interface
+    def run(
+        self, argv: list[str], cwd: str, timeout: int
+    ) -> ExecResult:  # pragma: no cover - interface
         raise NotImplementedError
 
 
@@ -264,7 +266,8 @@ class SandboxesExecutor(SandboxExecutor):
         """Destroy every cached sandbox whose checkout lives under root."""
         root_key = os.path.realpath(root)
         stale = [
-            key for key in self._handles
+            key
+            for key in self._handles
             if key == root_key or key.startswith(root_key + os.sep)
         ]
         for key in stale:

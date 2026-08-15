@@ -45,7 +45,9 @@ def upgrade() -> None:
         "code_symbols",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("repo_id", sa.Uuid(), nullable=False),
-        sa.Column("path", sqlmodel.sql.sqltypes.AutoString(length=2000), nullable=False),
+        sa.Column(
+            "path", sqlmodel.sql.sqltypes.AutoString(length=2000), nullable=False
+        ),
         sa.Column(
             "qualified_name",
             sqlmodel.sql.sqltypes.AutoString(length=1000),
@@ -103,7 +105,9 @@ def upgrade() -> None:
         "code_chunks",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("repo_id", sa.Uuid(), nullable=False),
-        sa.Column("path", sqlmodel.sql.sqltypes.AutoString(length=2000), nullable=False),
+        sa.Column(
+            "path", sqlmodel.sql.sqltypes.AutoString(length=2000), nullable=False
+        ),
         sa.Column(
             "symbol", sqlmodel.sql.sqltypes.AutoString(length=1000), nullable=False
         ),

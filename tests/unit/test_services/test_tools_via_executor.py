@@ -14,7 +14,9 @@ class RecordingExecutor:
     """Fake SandboxExecutor that records every call and returns a canned result."""
 
     result: ExecResult = field(
-        default_factory=lambda: ExecResult(returncode=0, stdout="a.py:1:match\n", stderr="")
+        default_factory=lambda: ExecResult(
+            returncode=0, stdout="a.py:1:match\n", stderr=""
+        )
     )
     calls: list = field(default_factory=list)
 
@@ -25,8 +27,10 @@ class RecordingExecutor:
 
 @pytest.fixture
 def ws(tmp_path):
-    head = tmp_path / "head"; base = tmp_path / "base"
-    head.mkdir(); base.mkdir()
+    head = tmp_path / "head"
+    base = tmp_path / "base"
+    head.mkdir()
+    base.mkdir()
     (head / "app.py").write_text("def handler():\n    return 42\n")
     (base / "app.py").write_text("def handler():\n    return 41\n")
     return Workspace(root=str(tmp_path), head_dir=str(head), base_dir=str(base))

@@ -78,9 +78,7 @@ class TestPatchChangedLines:
 
 class TestBuildInlineComments:
     def test_patch_valid_line_becomes_an_inline_comment(self):
-        inline, overflow = build_inline_comments(
-            [finding(line=2)], {"a.py": PATCH}
-        )
+        inline, overflow = build_inline_comments([finding(line=2)], {"a.py": PATCH})
         assert overflow == []
         assert inline[0]["path"] == "a.py"
         assert inline[0]["line"] == 2
@@ -88,9 +86,7 @@ class TestBuildInlineComments:
         assert "fix it" in inline[0]["body"]
 
     def test_line_outside_changed_ranges_folds_into_overflow(self):
-        inline, overflow = build_inline_comments(
-            [finding(line=99)], {"a.py": PATCH}
-        )
+        inline, overflow = build_inline_comments([finding(line=99)], {"a.py": PATCH})
         assert inline == []
         assert overflow[0]["line"] == 99
 
@@ -112,9 +108,7 @@ class TestBuildSummaryBody:
         "total_issues": 3,
         "severity_breakdown": {"critical": 0, "high": 2, "medium": 1, "low": 0},
         "overall_summary": "Two real defects around error handling.",
-        "questions_to_author": [
-            {"description": "Why a class instead of a function?"}
-        ],
+        "questions_to_author": [{"description": "Why a class instead of a function?"}],
         "code_quality_score": 88.0,
     }
 
@@ -171,9 +165,7 @@ class TestPostReview:
 
         with patch.object(service, "get_pull_request", return_value=mock_pr):
             with pytest.raises(GitHubAPIException):
-                service.post_review(
-                    "https://github.com/testorg/testrepo", 42, "s", []
-                )
+                service.post_review("https://github.com/testorg/testrepo", 42, "s", [])
 
 
 def make_results():
@@ -266,9 +258,7 @@ class TestMaybePostReview:
         service = Mock()
         results = make_results()
         # The only finding is already covered by an existing comment.
-        existing = [
-            {"path": "a.py", "line": 2, "body": "bug here", "author": "x"}
-        ]
+        existing = [{"path": "a.py", "line": 2, "body": "bug here", "author": "x"}]
 
         maybe_post_review(
             service,
@@ -302,9 +292,7 @@ class TestMaybePostReview:
 
 class TestAnalysisRequestFlag:
     def test_post_comments_defaults_off(self):
-        request = AnalysisRequest(
-            repo_url="https://github.com/owner/repo", pr_number=1
-        )
+        request = AnalysisRequest(repo_url="https://github.com/owner/repo", pr_number=1)
         assert request.post_comments is False
 
     def test_post_comments_accepts_true(self):

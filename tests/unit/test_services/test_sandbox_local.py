@@ -77,9 +77,7 @@ def test_stdout_capped_with_marker(executor, tmp_path):
 
 
 def test_stderr_capped_with_marker():
-    result = ExecResult(
-        returncode=1, stdout="", stderr="e" * (MAX_STREAM_CHARS + 5000)
-    )
+    result = ExecResult(returncode=1, stdout="", stderr="e" * (MAX_STREAM_CHARS + 5000))
     assert len(result.stderr) <= MAX_STREAM_CHARS + 100
     assert "truncated" in result.stderr
 
